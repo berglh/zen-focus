@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   id="svg5"
+   width="192"
+   height="192"
+   version="1.1"
+   viewBox="0 0 4.2333 4.2333"
+   sodipodi:docname="zen-focus-logo.svg"
+   inkscape:version="1.4.3 (0d15f75042, 2025-12-25)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#999999"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="2.1820873"
+     inkscape:cx="110.90299"
+     inkscape:cy="172.54122"
+     inkscape:window-width="2132"
+     inkscape:window-height="1465"
+     inkscape:window-x="26"
+     inkscape:window-y="23"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="layer1" />
+  <g
+     inkscape:groupmode="layer"
+     id="layer1"
+     inkscape:label="Layer 1">
+    <rect
+       style="fill:#ffffff;stroke:none;stroke-width:2.20484;stroke-linecap:round;stroke-linejoin:round;fill-opacity:1"
+       id="rect1"
+       width="4.2333007"
+       height="4.2333007"
+       x="0"
+       y="0" />
+  </g>
+  <g
+     inkscape:groupmode="layer"
+     id="layer2"
+     inkscape:label="Layer 2">
+    <path
+       id="fg4"
+       d="m1.2196 1.2175-1.218 1.2175v1.7983l1.7983-2.22e-5 1.2175-1.2175-1.7978 2.72e-5v-1.7983z"
+       fill-opacity=".8"
+       stroke-width="1.4764" />
+    <path
+       id="fg3"
+       d="m3.0174 3.5363 0.69874 0.69883-0.69874-3.2e-6h-0.69893l0.69883-0.69883z"
+       fill-opacity=".5"
+       stroke-width=".83655" />
+    <path
+       id="fg2"
+       d="m0.69861 1.2177-0.69861 0.69851 3.3076e-6 -0.69851v-0.6987l0.6986 0.69861z"
+       fill-opacity=".5"
+       stroke-width=".83628" />
+    <rect
+       id="fg1"
+       transform="scale(-1)"
+       x="-2.6458"
+       y="-2.6458"
+       width="1.0583"
+       height="1.0583"
+       fill-opacity=".9"
+       stroke-width="1.2668" />
+    <rect
+       id="bg3"
+       transform="matrix(0,1,0.70710999,0.70710999,0,0)"
+       x="-1.7998"
+       y="4.2673"
+       width="1.7981"
+       height="1.7219"
+       fill="#ff7800"
+       fill-opacity=".85"
+       stroke-width="1.7558" />
+    <path
+       id="bg2"
+       d="m4.2333 1.3819e-4 -1.301e-4 1.9125-1.9126-1.9127 1.9126 3.9801e-6z"
+       fill="#ff7800"
+       fill-opacity=".9"
+       stroke-width="1.619" />
+    <rect
+       id="bg1"
+       transform="matrix(-1,0,-0.70710999,-0.70710999,0,0)"
+       x="-1.7998"
+       y="-1.7219"
+       width="1.7981"
+       height="1.7219"
+       fill="#ff7800"
+       fill-opacity=".85"
+       stroke-width="1.7558" />
+  </g>
+</svg>

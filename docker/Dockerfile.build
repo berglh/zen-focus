@@ -1,0 +1,24 @@
+# Build image for Zen Focus (Ubuntu 26.04 primary target).
+# Binaries are built here and run on the host; see the Makefile.
+FROM ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        build-essential pkg-config curl ca-certificates \
+        libgtk-4-dev libadwaita-1-dev libglib2.0-dev libglib2.0-dev-bin libglib2.0-bin \
+ && rm -rf /var/lib/apt/lists/*
+
+# Rust is installed with rustup (Ubuntu's packaged Rust is older than the 1.92 minimum).
+# The directories are world-writable so the container can run as the host user.
+ENV RUSTUP_HOME=/rustup \
+    CARGO_HOME=/cargo \
+    PATH=/cargo/bin:$PATH
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain stable -c clippy -c rustfmt \
+ && mkdir -p /cargo/registry /cargo/git \
+ && chmod -R a+rwX /cargo /rustup
+
+WORKDIR /work

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/zenf-core",
+    "crates/zenf-cli",
+    "crates/zenf-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+authors = ["Berg Lloyd-Haig"]
+
+[workspace.dependencies]
+zenf-core = { path = "crates/zenf-core" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_22"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_9"] }

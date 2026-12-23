@@ -1,0 +1,9 @@
+//! GTK-free core for Zen Focus. Shared by the `zenf` CLI and the `zenf-ui` app.
+
+pub mod hwmon;
+pub mod monitor;
+pub mod stats;
+
+pub const APP_ID: &str = "com.github.berglh.zen-focus";
+pub const APP_NAME: &str = "Zen Focus";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

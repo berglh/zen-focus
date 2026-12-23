@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Zen Focus
+GenericName=Hardware Monitor
+Comment=Monitor Ryzen CPU temperatures, power and clocks
+Exec=@EXEC@
+Icon=com.github.berglh.zen-focus
+Terminal=false
+Categories=System;Monitor;GTK;
+Keywords=ryzen;amd;cpu;temperature;power;sensors;monitor;
+StartupNotify=true

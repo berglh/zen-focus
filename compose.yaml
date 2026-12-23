@@ -1,0 +1,21 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.build
+    image: zenf-dev
+    # Run as the host user so build output in ./target is not owned by root
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /work
+    environment:
+      HOME: /tmp
+      CARGO_HOME: /cargo
+      CARGO_TERM_COLOR: always
+    volumes:
+      - .:/work
+      - cargo-registry:/cargo/registry
+      - cargo-git:/cargo/git
+
+volumes:
+  cargo-registry:
+  cargo-git:

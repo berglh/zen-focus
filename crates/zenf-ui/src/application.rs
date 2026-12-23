@@ -1,0 +1,164 @@
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use zenf_core::APP_ID;
+use zenf_core::hwmon;
+use zenf_core::monitor::Monitor;
+
+use crate::config::Config;
+use crate::content::Content;
+use crate::panes::{About, Pane, Power, Processor, Settings, Temperature};
+use crate::sidebar::{ListItem, Sidebar};
+use crate::tray::Tray;
+use crate::window;
+
+pub const RESOURCE_PREFIX: &str = "/com/github/berglh/zen-focus";
+
+pub fn run() -> glib::ExitCode {
+    gio::resources_register_include!("zenf.gresource").expect("Failed to register resources");
+
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| load_assets());
+    app.connect_activate(activate);
+    app.run()
+}
+
+/// Only one window exists: activating the running instance again shows it
+fn activate(app: &adw::Application) {
+    match app.windows().first() {
+        Some(window) => window.present(),
+        None => build_ui(app),
+    }
+}
+
+/// Make the bundled icons and the application CSS available to the whole display
+fn load_assets() {
+    gtk::Window::set_default_icon_name(APP_ID);
+
+    let display = gdk::Display::default().expect("Could not connect to a display");
+
+    gtk::IconTheme::for_display(&display).add_resource_path(&format!("{RESOURCE_PREFIX}/icons"));
+
+    let css = gio::resources_lookup_data(
+        &format!("{RESOURCE_PREFIX}/css/application.css"),
+        gio::ResourceLookupFlags::NONE,
+    )
+    .expect("Missing application.css resource");
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&String::from_utf8_lossy(&css));
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+fn build_ui(app: &adw::Application) {
+    let config = Config::new();
+    let window = window::build(app, &config);
+
+    let split_view = adw::NavigationSplitView::builder().vexpand(true).build();
+
+    // The breakpoint collapses the sidebar when the window is narrow
+    let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        540.0,
+        adw::LengthUnit::Px,
+    ));
+    breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+    window.add_breakpoint(breakpoint);
+
+    // An invisible header bar is required for the split header bar view in the navigation split view
+    let dummy_header_bar = adw::HeaderBar::new();
+    dummy_header_bar.set_visible(false);
+
+    let main_window_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(0)
+        .vexpand(true)
+        .build();
+    main_window_box.append(&dummy_header_bar);
+    main_window_box.append(&split_view);
+    window.set_content(Some(&main_window_box));
+
+    let monitor = Arc::new(Monitor::start(
+        Path::new(hwmon::DEFAULT_ROOT),
+        Duration::from_secs_f64(config.settings.double("interval")),
+    ));
+    config.settings.connect_changed(
+        Some("interval"),
+        glib::clone!(
+            #[strong]
+            monitor,
+            move |settings, key| monitor
+                .set_interval(Duration::from_secs_f64(settings.double(key)))
+        ),
+    );
+
+    let temperature: Rc<dyn Pane> = Rc::new(Temperature::new(&config, Arc::clone(&monitor)));
+    let power: Rc<dyn Pane> = Rc::new(Power::new());
+    let processor: Rc<dyn Pane> = Rc::new(Processor::new());
+    let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config));
+    let about: Rc<dyn Pane> = Rc::new(About::new());
+
+    let content = Rc::new(Content::new(glib::clone!(
+        #[strong]
+        monitor,
+        move || monitor.reset()
+    )));
+    content.show(temperature.as_ref());
+
+    let top_items = vec![
+        ListItem::new("Temperatures", "zenf-temp-symbolic", temperature),
+        ListItem::new("Power Usage", "zenf-power-symbolic", power),
+        ListItem::new("Processor Info", "zenf-info-symbolic", processor),
+    ];
+    let bottom_items = vec![
+        ListItem::new("Settings", "zenf-settings-symbolic", settings),
+        ListItem::new("About", "zenf-about-symbolic", about),
+    ];
+    let sidebar = Sidebar::new(&split_view, &content, top_items, bottom_items);
+
+    split_view.set_sidebar(Some(&sidebar.page));
+    split_view.set_content(Some(&content.page));
+
+    setup_app_actions(app, &window);
+
+    // With a working tray icon, closing the window hides it and the app keeps running
+    let tray = Tray::start();
+    let app_settings = config.settings.clone();
+    window.connect_close_request(move |window| {
+        if app_settings.boolean("run-in-background") && tray.is_available() {
+            window.set_visible(false);
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+
+    window.present();
+}
+
+/// Actions shared by the tray menu, the app menu and keyboard shortcuts
+fn setup_app_actions(app: &adw::Application, window: &adw::ApplicationWindow) {
+    let show_window = gio::SimpleAction::new("show-window", None);
+    show_window.connect_activate(glib::clone!(
+        #[weak]
+        window,
+        move |_, _| window.present()
+    ));
+    app.add_action(&show_window);
+
+    let quit = gio::SimpleAction::new("quit", None);
+    quit.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, _| app.quit()
+    ));
+    app.add_action(&quit);
+    app.set_accels_for_action("app.quit", &["<Control>q"]);
+}

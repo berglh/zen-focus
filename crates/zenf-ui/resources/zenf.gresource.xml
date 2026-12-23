@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/com/github/berglh/zen-focus">
+    <file>css/application.css</file>
+    <file>icons/scalable/apps/zen-focus-symbolic.svg</file>
+    <file>icons/scalable/apps/zen-focus-full-logo.svg</file>
+    <file>icons/scalable/actions/zenf-about-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-info-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-menu-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-next-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-power-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-settings-symbolic.svg</file>
+    <file>icons/scalable/categories/zenf-copy-symbolic.svg</file>
+    <file>icons/scalable/categories/zenf-temp-symbolic.svg</file>
+  </gresource>
+</gresources>
