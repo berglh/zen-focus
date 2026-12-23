@@ -6,13 +6,13 @@ the `ryzen_smu` kernel module, `k10temp` and other `hwmon` chips, with minimal C
 
 Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked **[verify]** are not confirmed facts.
 
-## Progress (updated 2026-12-23)
+## Progress (updated 2026-12-24)
 
 | Phase | Status |
 |---|---|
 | 0. Scaffolding | Done, except the CI skeleton |
 | 1. UI shell replica | Mostly done. Remaining items are listed under Phase 1 in §9 |
-| 2. Core, SMU/k10temp values, CLI | In progress: k10temp temperatures written, not yet built or confirmed (see Phase 2 in §9) |
+| 2. Core, SMU/k10temp values, CLI | In progress: k10temp temperatures built and running, with separate sampling and display refresh intervals (see Phase 2 in §9). SMU, Power and Processor panes not started |
 | 3. hwmon, per device | Not started |
 | 4. History, graphs, export, reports | Not started |
 | 5. More sensors | Not started |
@@ -323,7 +323,7 @@ Each phase ends with something you can run and judge.
 - [x] Content header/footer toolbar, colour scheme choice (Follow System / Light / Dark), window state persistence.
 - [x] Tray and background behaviour (§5.3): single instance, hide on close, tray icon with Open and Quit, double-click and middle-click to open, Run in background setting.
 - [x] App icon and desktop file for the launcher, `make install-dev` for development builds.
-- [ ] **Launcher icon colours** (maintainer request, 2026-12-23; next session): make the desktop icon white and grey like the About logo, with the orange accent hardcoded. The current one has black fills that nearly disappear on a dark launcher.
+- [x] **Launcher icon colours** (done 2026-12-23, confirmed by the maintainer): the foreground shapes of `data/icons/hicolor/scalable/apps/com.github.berglh.zen-focus.svg` are now `#ffffff` (keeping their opacities, so white and grey) with the orange accent hardcoded at `#ff7800`, matching the About logo in dark mode. On a light launcher the white shapes are faint; a dark backing plate is an option if that matters.
 - [ ] Footer toolbar: Reset is wired to the temperature statistics (Phase 2); Start/Pause stays a placeholder until Phase 4.
 - [ ] `--background` start flag and the "Start on login" setting (XDG autostart).
 - [ ] Confirm the tray icon recolours on a light panel; confirm the Light colour scheme visually.
@@ -332,11 +332,12 @@ Each phase ends with something you can run and judge.
 
 ### Phase 2 — Core + SMU/k10temp live values + CLI — in progress
 - [x] `zenf-core`: Welford stats (`stats.rs`), hwmon discovery by chip name with a fake-tree test helper (`hwmon.rs`), and a `Monitor` with one reader thread per device, a live interval and an epoch-based reset (`monitor.rs`). Unit tests cover all three. Written, **not yet built or run**.
-- [x] `k10temp` temperatures (Tctl, Tccd1, Tccd2 on the dev machine; no Tdie or limits exposed). Written, not yet built.
-- [x] GUI: the Temperatures pane shows a table per monitored device (CPU / k10temp) with Current/Min/Mean/Max, refreshed only while on screen; a Reset button in the footer restarts min/max/mean. Written, not yet built.
-- [x] `zenf` prints a one-page snapshot of the temperatures (1 s of samples at 100 ms). Written, not yet built.
+- [x] `k10temp` temperatures (Tctl, Tccd1, Tccd2 on the dev machine; no Tdie or limits exposed). Built and running (confirmed by the maintainer, 2026-12-23).
+- [x] GUI: the Temperatures pane shows a table per monitored device (CPU / k10temp) with Current/Min/Mean/Max, refreshed only while on screen; a Reset button in the footer restarts min/max/mean. Built and running (confirmed by the maintainer, 2026-12-23).
+- [x] `zenf` prints a one-page snapshot of the temperatures (1 s of samples at 100 ms). Built and running (confirmed by the maintainer, 2026-12-23).
 - [ ] **Colour the temperature values** (maintainer request, 2026-12-23; next session). Research first: what HWiNFO, HWMonitor, Ryzen Master, psensor, btop and GNOME monitors use (bands, gradients, thresholds). Idea: scale the colours to the CPU's maximum temperature from CPUID or the SMU (`k10temp` exposes no max or crit on the dev machine; the Vermeer PM table has a thermal limit at `0x010`, 90.0 in the dump). Make it an option, potentially for performance reasons: colouring restyles cells, so toggle a CSS class only when a value crosses a band and measure the cost before choosing a default. Open: thresholds, theme-aware or fixed colours, behaviour when no limit is known.
-- [~] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23). Implemented, not yet built: new `refresh-interval` GSettings key (default 1.0 s, range 0.1 to 10 s) and a Settings row with the overhead wording; the Temperatures `Refresher` uses it, while `interval` stays the sampling interval. Open: skip redraws when no value changed. Sample as finely as wanted for current, min and max, and redraw the tables at a separate, coarser interval. Today one `interval` setting drives both. Measured: the reader thread is under 0.005% of a core at 0.1 s; the redraw is about 0.7 ms per refresh (0.10 to 0.15% at 1 s, about 0.8% at 0.1 s). **Decision (maintainer, 2026-12-23): make the draw interval a user setting**, not a fixed cap, so the user chooses. Keep sampling as its own setting, add a separate display refresh interval, and explain in the settings UI that a faster display refresh increases the app's overhead (about 0.7 ms of CPU per redraw). Still to settle: the default and range of the new setting, and whether to skip redraws when no value changed.
+- [x] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23; done and confirmed working). New `refresh-interval` GSettings key (default 1.0 s, range 0.1 to 10 s) with a Settings row that explains the overhead (about 0.7 ms of CPU per redraw). The Temperatures `Refresher` uses it, while `interval` stays the sampling interval. Measurements are in §10: sampling at 0.1 s costs nothing measurable; the redraw is what costs CPU (0.1 s / 1.0 s: 0.10%, hidden: about 0.00%, 0.1 s / 5.0 s: 0.05%). Still open: skip redraws when no value changed.
+- [x] Settings rows use the same background as the About rows (`.settings-group row` in `application.css`). Written; not explicitly confirmed on screen in both colour schemes.
 - [ ] Power and Processor panes: still placeholders. CPUID facts.
 - [ ] `ryzen_smu`: codename/version detection, `pm_table` reader, TOML layout loader, **Vermeer layout** (from §3).
 - [ ] Granite Ridge: dump tool, capture on the 9600X, write its layout.

@@ -56,8 +56,7 @@ make uninstall-dev
   (bundled `zenf-*-symbolic` icons from Yaru, CC-BY-SA-4.0, see `crates/zenf-ui/resources/icons/NOTICE.md`;
   `gtk::Svg` logo; `add_prefix` sidebar icons). Not explicitly checked yet: icon theme switching in Tweaks.
 - There are no tests yet.
-- **The repo is not a git repository yet.** Offer `git init` and an initial commit (include `Cargo.lock`;
-  `target/` and `data/schemas/gschemas.compiled` are ignored). Commits need the Co-authored-by trailer.
+- The repo is under git (`Initial Commit`, then `feat: Added display refresh interval setting and CSS changes`). The launcher icon change and these doc updates are uncommitted. Commits need the Co-authored-by trailer.
 - Footer Start button is inert (Reset resets the temperature statistics); `--background` and start on login are not built.
 
 Module map (`crates/zenf-ui/src`): `application.rs` (startup, assets, actions, monitor, tray, close handling),
@@ -68,29 +67,13 @@ table widget: `SensorRow` GObject + `ColumnView`, cells bound with `GtkExpressio
 fake tree), `monitor.rs` (reader thread per device, snapshot, reset, interval). `zenf` prints a temperature snapshot.
 Resources are bundled with GResource (`resources/zenf.gresource.xml`); the schema is in `data/schemas`.
 
-**Temperature slice (2026-12-23) is written but NOT yet compiled or run.** Run `make fmt && make check && make test
-&& make build`, fix any compile errors (the gtk-rs calls were written from docs, e.g. `PropertyExpression`,
-`glib::Properties` derive, `ColumnView`), then `make run-cli` and `make run`. Expect Tctl, Tccd1 and Tccd2 on the
-5950X. A `.new` file was created by mistake twice again this session; always use `edit` on existing files.
+**Temperature slice and interval split (2026-12-23/24):** built and running, confirmed by the maintainer. The temperature table shows Tctl, Tccd1 and Tccd2 on the 5950X. The sampling interval (`interval`) and the display refresh interval (`refresh-interval`) are separate settings, each with its own Settings row. Profile numbers are in `docs/PLAN.md` §10. Not confirmed yet: the Settings row background change (`.settings-group row` in `application.css`), and the latest `make check` / `make test` after these edits. A `.new` file was created by mistake twice earlier; always use `edit` on existing files.
 
 ## Next steps
 
-**Start the next session with this (requested by the maintainer, 2026-12-23): separate the sampling interval from
-the draw interval.** Today one `interval` setting drives both the reader thread and the UI refresh timer. The aim is
-fine-grained sampling (current, min and max already follow every sample; the mean is floored at 1 s by
-`MEAN_INTERVAL`) with less impact on drawing. Measured: the reader costs under 0.005% of a core even at 0.1 s,
-while each redraw costs about 0.7 ms of CPU (0.10 to 0.15% at 1 s, about 0.8% at 0.1 s), so only the redraw needs
-slowing down. **Decision (maintainer, 2026-12-23): make the draw interval a user setting** rather than a fixed cap,
-so the user chooses. Keep the sampling interval as its own setting and add a separate display refresh interval, and
-**explain in the settings UI that a faster display refresh increases the app's overhead** (give the measured cost,
-about 0.7 ms of CPU per redraw, so roughly 0.1% of a core at 1 s and 0.8% at 0.1 s). Still to settle: the default and
-range of the new setting, what the "Current" column shows at the draw rate, and whether to skip redraws when no
-value changed. Touch points: `config`/`data/schemas` (new key), `settings.rs` (new row and the overhead wording),
-`panes/temperature.rs` (`Refresher` uses the `interval` setting for the timer), `application.rs` (monitor interval).
-Note that an earlier version of this session capped only the draw at 1 s and was reverted at the maintainer's
-request while the mean floor was designed; this task is the maintainer's follow-up, so confirm the exact intent.
+**Done (2026-12-24):** separate sampling and draw intervals (the draw interval is a user setting, default 1.0 s), and the launcher icon colours (white and grey foreground, `#ff7800` accent). Still open from the interval work: skip redraws when no value changed; the "Current" column shows the latest sample at each redraw.
 
-**Also on the agenda for the next session (requested 2026-12-23):**
+**On the agenda (requested 2026-12-23):**
 
 - **Colour the temperature values.** First research what other apps do (HWiNFO, HWMonitor, Ryzen Master, psensor,
   btop and GNOME monitors: colour bands, gradients, thresholds, which limits they scale to). Idea: use the CPU's
@@ -100,12 +83,6 @@ request while the mean floor was designed; this task is the maintainer's follow-
   restyling cells on refresh, so consider toggling a CSS class only when a value crosses a band, and measure the
   cost before choosing the default. Decide thresholds, whether bands are theme-aware (accent/warning/error colours
   or fixed), and what happens when no limit is known.
-- **Desktop (launcher) icon colours.** The launcher icon should use white and grey like the About page logo, with the
-  orange accent hardcoded (not the system accent). Today `data/icons/hicolor/scalable/apps/com.github.berglh.zen-focus.svg`
-  (copied from the Python `zen-focus-logo.svg`) has black fills on the non-accent shapes, which nearly vanish on a dark
-  launcher. Keep the symbolic tray icon as it is. After changing the icon, run `make install-dev` (it refreshes the
-  icon cache, which GNOME otherwise trusts when stale) and check the launcher, Activities and the dock on both
-  light and dark themes.
 
 0. Code review (2026-12-23) is done and its edits are confirmed; its open items are under "Review later" in
    `docs/PLAN.md` §11. The About logo is a `gtk::Svg` with symbolic colours (plus a `.zenf-logo` CSS rule for the
