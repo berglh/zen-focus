@@ -84,6 +84,7 @@ Resources are bundled with GResource (`resources/zenf.gresource.xml`); the schem
   cost before choosing the default. Decide thresholds, whether bands are theme-aware (accent/warning/error colours
   or fixed), and what happens when no limit is known.
 
+- **Processor Info flags are kernel-reported (decided 2026-12-24).** `zenf-core::cpuinfo` reads `/proc/cpuinfo` and sysfs, so a CPU feature that is disabled in the BIOS (the maintainer has virtualisation off, so `svm` is absent) or hidden by the kernel does not show. Keep the "reported by the kernel" wording. The maintainer wants to move to decoding CPUID directly, following AMD's CPUID documentation, later; do not add `raw-cpuid` or `unsafe` before they ask.
 0. Code review (2026-12-23) is done and its edits are confirmed; its open items are under "Review later" in
    `docs/PLAN.md` §11. The About logo is a `gtk::Svg` with symbolic colours (plus a `.zenf-logo` CSS rule for the
    saturated accent); no pixbuf fallback will be kept (fewer apt dependencies is a goal).

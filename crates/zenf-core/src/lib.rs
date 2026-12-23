@@ -1,5 +1,6 @@
 //! GTK-free core for Zen Focus. Shared by the `zenf` CLI and the `zenf-ui` app.
 
+pub mod cpuinfo;
 pub mod hwmon;
 pub mod monitor;
 pub mod stats;

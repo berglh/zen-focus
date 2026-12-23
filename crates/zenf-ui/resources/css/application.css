@@ -316,8 +316,47 @@ columnview.sensor-table row cell {
 }
 
 
+/* ### Processor info rows ###
+   The line between the first two About rows is not a border. .box-list-top sets
+   border-bottom-width, but no border-style, so GTK computes the width as 0, and the visible
+   line is the 1px margin below the row showing the list behind it. The rows in between use
+   the same 1px margin, and nothing else, so every separator looks the same. .box-list also
+   sets line-height: 36px, which would spread a two-line value too far apart, so the values
+   use a normal line height. */
+.box-list-separator {
+    margin-bottom: 1px;
+}
+
+.info-value {
+    line-height: 1.3;
+}
+
 /* ### Settings rows ###
    Same background as the About rows (.box-list) and the expander headers. */
 .settings-group row {
     background-color: alpha(@theme_selected_fg_color, 0.1);
+}
+
+/* ### Processor info feature chips ###
+   Supported features are tinted with the accent colour, missing ones are dimmed. */
+.feature-card {
+    background-color: alpha(@theme_selected_fg_color, 0.1);
+    border-radius: 12px;
+    padding: 12px;
+}
+
+.feature-chip {
+    font-family: monospace;
+    font-size: 0.9em;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.feature-present {
+    background-color: alpha(@accent_bg_color, 0.3);
+}
+
+.feature-missing {
+    background-color: alpha(@theme_fg_color, 0.06);
+    opacity: 0.5;
 }

@@ -12,7 +12,7 @@ Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked
 |---|---|
 | 0. Scaffolding | Done, except the CI skeleton |
 | 1. UI shell replica | Mostly done. Remaining items are listed under Phase 1 in §9 |
-| 2. Core, SMU/k10temp values, CLI | In progress: k10temp temperatures built and running, with separate sampling and display refresh intervals (see Phase 2 in §9). SMU, Power and Processor panes not started |
+| 2. Core, SMU/k10temp values, CLI | In progress: k10temp temperatures built and running, with separate sampling and display refresh intervals (see Phase 2 in §9). Processor Info pane built; the SMU and Power pane are not started |
 | 3. hwmon, per device | Not started |
 | 4. History, graphs, export, reports | Not started |
 | 5. More sensors | Not started |
@@ -218,7 +218,7 @@ Per sensor: `current`, `min`, `max`, `mean` (Welford: `mean += (x - mean) / n`, 
 - Content: `gtk::ColumnView` + `TreeListModel`: Metric, Current, Min, Mean, Max, with expandable groups (for example Tdie → Tccd1/Tccd2, CPU → cores).
 - Footer toolbar: **Start/Pause** (history, graphing and sample collection only; stats keep updating), **Reset** (all metrics and recorded history), **Save snapshot** (later: Export).
 - Row items are GObjects with properties; value changes notify only the bound cells.
-- A "Processor" pane shows CPUID facts (name, family/model/stepping, features, core and thread counts) from `raw-cpuid`.
+- A "Processor" pane shows identity, codename, topology, caches, frequency limits and instruction set flags. The values come from `/proc/cpuinfo` and sysfs, not `raw-cpuid` (see Phase 2 in §9).
 
 ### 5.3 Background and tray (implemented in Phase 1)
 1. **Single-instance app**: `gio::Application` with a stable ID owns the process. A second launch just raises the window.
@@ -338,7 +338,8 @@ Each phase ends with something you can run and judge.
 - [ ] **Colour the temperature values** (maintainer request, 2026-12-23; next session). Research first: what HWiNFO, HWMonitor, Ryzen Master, psensor, btop and GNOME monitors use (bands, gradients, thresholds). Idea: scale the colours to the CPU's maximum temperature from CPUID or the SMU (`k10temp` exposes no max or crit on the dev machine; the Vermeer PM table has a thermal limit at `0x010`, 90.0 in the dump). Make it an option, potentially for performance reasons: colouring restyles cells, so toggle a CSS class only when a value crosses a band and measure the cost before choosing a default. Open: thresholds, theme-aware or fixed colours, behaviour when no limit is known.
 - [x] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23; done and confirmed working). New `refresh-interval` GSettings key (default 1.0 s, range 0.1 to 10 s) with a Settings row that explains the overhead (about 0.7 ms of CPU per redraw). The Temperatures `Refresher` uses it, while `interval` stays the sampling interval. Measurements are in §10: sampling at 0.1 s costs nothing measurable; the redraw is what costs CPU (0.1 s / 1.0 s: 0.10%, hidden: about 0.00%, 0.1 s / 5.0 s: 0.05%). Still open: skip redraws when no value changed.
 - [x] Settings rows use the same background as the About rows (`.settings-group row` in `application.css`). Written; not explicitly confirmed on screen in both colour schemes.
-- [ ] Power and Processor panes: still placeholders. CPUID facts.
+- [x] **Processor Info pane** (2026-12-24; built and running, confirmed by the maintainer; the last separator CSS tweak is not yet confirmed). `zenf-core::cpuinfo` reads `/proc/cpuinfo` (identity, flags, topology) and sysfs (caches under `cpu*/cache`, frequencies and boost under `cpufreq`), with the paths overridable for tests. The pane uses the About pane's list style for the rows and chips for the flags: supported tinted, missing dimmed, other-vendor flags hidden. The codename is looked up from the AMD family and model in `AMD_ARCHITECTURES`; Intel and unknown models get no codename rows. **Decision:** use the kernel's flag names instead of the `raw-cpuid` crate named earlier. It needs no dependency or `unsafe`, matches `lscpu` and shows what the kernel has enabled. The trade-off is that a feature the CPU has but the kernel hides will not show; `raw-cpuid` can be added later for anything the kernel does not expose. **Limitation (stated in the README):** the flags show what the kernel reports as usable, not everything the silicon supports. A feature switched off in the BIOS (the maintainer has virtualisation disabled, so `svm` is missing although the CPU has it), cleared by the kernel, or masked by a hypervisor will not appear. The chip tooltips say "not reported by the kernel" for that reason. **Direction (maintainer, 2026-12-24):** later decode CPUID directly, following AMD's CPUID documentation, which is consistent across their CPUs, and show both views (what the CPU has and what the kernel reports). Until then the kernel-based pane is functional and labelled as such. Open: vulnerability and mitigation status (`/sys/devices/system/cpu/vulnerabilities`), Intel codenames, checking the codename table against more CPUs, and a `zenf cpu` CLI output.
+- [ ] Power pane: still a placeholder.
 - [ ] `ryzen_smu`: codename/version detection, `pm_table` reader, TOML layout loader, **Vermeer layout** (from §3).
 - [ ] Granite Ridge: dump tool, capture on the 9600X, write its layout.
 - [ ] `zenf snapshot` options: `--format json`, `--samples`, `--interval`.
@@ -498,6 +499,6 @@ How we check:
 | `ui/about_pane.py`, `constructors/list_box.py` | About page, reusable row builders |
 | `data/k10temp.py`, `hwmon_discover.py`, `sensors.py` | `zenf-core` providers, hwmon reader, registry |
 | `data/metric.py` (`SensorMetric`) | GObject row item in `zenf-ui`, plain struct in `zenf-core` |
-| `utils/cpu_id.py`, `proc/` | `raw-cpuid` wrappers in `zenf-core` |
+| `utils/cpu_id.py`, `proc/` | `zenf-core::cpuinfo` (`/proc/cpuinfo` and sysfs) |
 | `scripts/monitor_cpu.py` (ryzen_smu) | PM table layout + `zenf-core` SMU provider + CLI output |
 | `utils/sensors.py` (libsensors ctypes) | not needed; sysfs is read directly |

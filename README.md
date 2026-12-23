@@ -19,7 +19,7 @@ It is meant to read live metrics from the [ryzen_smu](https://github.com/amkilla
 
 **Status: early development.** The application shell is built and runs: sidebar navigation, settings, an About
 page, a system tray icon and background mode. The Temperatures pane shows live `k10temp` values (current, min,
-mean, max) and `zenf` prints a temperature snapshot. The Power and Processor panes are placeholders, and
+mean, max) and `zenf` prints a temperature snapshot. The Processor Info pane shows the CPU's identity, topology, caches and instruction set flags. The Power pane is a placeholder, and
 `ryzen_smu` data is not read yet. See [docs/PLAN.md](docs/PLAN.md) for the roadmap and progress.
 
 ## What works today
@@ -29,6 +29,12 @@ mean, max) and `zenf` prints a temperature snapshot. The Power and Processor pan
 - Statistics are collected all the time, whether or not the window is visible. Reset restarts min, max and mean.
 - One reader thread per hardware device, so a slow chip cannot delay the others. Sensor files stay open and are read with `pread`.
 - `zenf` (CLI, no GTK needed) prints a one-page temperature snapshot.
+
+**Processor info**
+- Processor Info pane with the vendor, name, microarchitecture and codename (for example Zen 3, Vermeer), family, model, stepping, microcode and address sizes.
+- Topology (sockets, physical cores, logical processors), caches with instance counts and totals, and the frequency limits, boost state and scaling driver.
+- Instruction set flags in groups (vector and SIMD, cryptography, virtualisation, security and more): supported ones are highlighted, missing ones are dimmed, and a tooltip describes each.
+- Where the values come from: `/proc/cpuinfo` for the identity, flags and topology, and sysfs (`/sys/devices/system/cpu`) for caches, frequencies and boost. The codename is looked up from the AMD family and model. No privileges are needed. The flags are what the kernel reports as usable, not a raw CPUID decode, so a feature the CPU has but that is switched off (for example virtualisation disabled in the BIOS) or that the kernel hides does not appear. Decoding CPUID directly, following AMD's documentation, is planned.
 
 **Intervals and overhead**
 - Two separate settings: the sampling interval (how often sensors are read) and the display refresh interval (how often the tables are redrawn). Current, min and max follow every sample, so short spikes are caught even when the display refreshes slowly. The mean is updated once a second.
@@ -43,7 +49,7 @@ mean, max) and `zenf` prints a temperature snapshot. The Power and Processor pan
 - Launching the app again shows the existing window. Ctrl+Q quits.
 - Launcher and Activities icon, plus a symbolic tray icon, installed by `make install-dev`.
 
-**Not built yet:** Power and Processor panes, `ryzen_smu` readings, history and graphs, the footer Start button, `--background` start, and start on login.
+**Not built yet:** the Power pane, `ryzen_smu` readings, CPU vulnerability status, history and graphs, the footer Start button, `--background` start, and start on login.
 
 The tray needs a StatusNotifier host. Ubuntu enables one by default; stock GNOME needs the AppIndicator extension.
 
