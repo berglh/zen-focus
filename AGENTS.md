@@ -6,7 +6,7 @@ environment facts, pitfalls already hit, and the exact state of the code.
 
 ## What this is
 
-Rust rewrite of the Python GTK4 prototype at `/home/berg/Studio/Code/Projects/github/zen-focus`
+Rust rewrite of the Python GTK4 prototype at `/home/berg/Studio/Code/Projects/github/zen-focus-py`
 (an "HWMonitor for Ryzen on Linux"). GTK4 + libadwaita, native Ubuntu/GNOME look, live metrics from the
 `ryzen_smu` kernel module (upstream https://github.com/amkillam/ryzen_smu, via DKMS), `k10temp` and other
 `hwmon` chips. Minimal overhead is a hard goal. Workspace crates: `zenf-core` (GTK-free), `zenf-cli`

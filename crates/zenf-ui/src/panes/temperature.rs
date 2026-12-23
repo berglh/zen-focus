@@ -69,7 +69,7 @@ impl Temperature {
             move |_| refresher.stop()
         ));
         config.settings.connect_changed(
-            Some("interval"),
+            Some("refresh-interval"),
             glib::clone!(
                 #[strong]
                 refresher,
@@ -101,7 +101,7 @@ impl Refresher {
         self.refresh();
 
         let refresher = Rc::clone(self);
-        let interval = Duration::from_secs_f64(self.settings.double("interval"));
+        let interval = Duration::from_secs_f64(self.settings.double("refresh-interval"));
         let source = glib::timeout_add_local(interval, move || {
             refresher.refresh();
             glib::ControlFlow::Continue

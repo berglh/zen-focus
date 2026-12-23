@@ -1,7 +1,7 @@
 # Zen Focus (Rust) — Implementation Plan
 
 A native-feeling Ubuntu/GNOME hardware monitor for Ryzen CPUs ("HWMonitor for Ryzen on Linux"),
-rewritten in Rust from the Python GTK4 prototype ([zen-focus](../../zen-focus)). Live metrics come from
+rewritten in Rust from the Python GTK4 prototype ([zen-focus-py](../../zen-focus-py)). Live metrics come from
 the `ryzen_smu` kernel module, `k10temp` and other `hwmon` chips, with minimal CPU overhead.
 
 Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked **[verify]** are not confirmed facts.
@@ -336,7 +336,7 @@ Each phase ends with something you can run and judge.
 - [x] GUI: the Temperatures pane shows a table per monitored device (CPU / k10temp) with Current/Min/Mean/Max, refreshed only while on screen; a Reset button in the footer restarts min/max/mean. Written, not yet built.
 - [x] `zenf` prints a one-page snapshot of the temperatures (1 s of samples at 100 ms). Written, not yet built.
 - [ ] **Colour the temperature values** (maintainer request, 2026-12-23; next session). Research first: what HWiNFO, HWMonitor, Ryzen Master, psensor, btop and GNOME monitors use (bands, gradients, thresholds). Idea: scale the colours to the CPU's maximum temperature from CPUID or the SMU (`k10temp` exposes no max or crit on the dev machine; the Vermeer PM table has a thermal limit at `0x010`, 90.0 in the dump). Make it an option, potentially for performance reasons: colouring restyles cells, so toggle a CSS class only when a value crosses a band and measure the cost before choosing a default. Open: thresholds, theme-aware or fixed colours, behaviour when no limit is known.
-- [ ] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23; do first next session). Sample as finely as wanted for current, min and max, and redraw the tables at a separate, coarser interval. Today one `interval` setting drives both. Measured: the reader thread is under 0.005% of a core at 0.1 s; the redraw is about 0.7 ms per refresh (0.10 to 0.15% at 1 s, about 0.8% at 0.1 s). **Decision (maintainer, 2026-12-23): make the draw interval a user setting**, not a fixed cap, so the user chooses. Keep sampling as its own setting, add a separate display refresh interval, and explain in the settings UI that a faster display refresh increases the app's overhead (about 0.7 ms of CPU per redraw). Still to settle: the default and range of the new setting, and whether to skip redraws when no value changed.
+- [~] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23). Implemented, not yet built: new `refresh-interval` GSettings key (default 1.0 s, range 0.1 to 10 s) and a Settings row with the overhead wording; the Temperatures `Refresher` uses it, while `interval` stays the sampling interval. Open: skip redraws when no value changed. Sample as finely as wanted for current, min and max, and redraw the tables at a separate, coarser interval. Today one `interval` setting drives both. Measured: the reader thread is under 0.005% of a core at 0.1 s; the redraw is about 0.7 ms per refresh (0.10 to 0.15% at 1 s, about 0.8% at 0.1 s). **Decision (maintainer, 2026-12-23): make the draw interval a user setting**, not a fixed cap, so the user chooses. Keep sampling as its own setting, add a separate display refresh interval, and explain in the settings UI that a faster display refresh increases the app's overhead (about 0.7 ms of CPU per redraw). Still to settle: the default and range of the new setting, and whether to skip redraws when no value changed.
 - [ ] Power and Processor panes: still placeholders. CPUID facts.
 - [ ] `ryzen_smu`: codename/version detection, `pm_table` reader, TOML layout loader, **Vermeer layout** (from §3).
 - [ ] Granite Ridge: dump tool, capture on the 9600X, write its layout.
@@ -416,7 +416,22 @@ Compared with the hello-world window the shell adds about 4 MB of private memory
 - Nearly all the CPU is the GTK main thread redrawing: about 0.15% at 1 s, 0.75% at 0.1 s, roughly 0.7 ms of CPU per refresh. The default of 1 s is cheap.
 - At 1 s the 7.4 wakeups/s split as: main thread 4.3 (the refresh timer plus GTK frame callbacks while values change), the `blocking-1` thread 2.0, the reader 1.0.
 - **`blocking-1` observation.** That thread belongs to the `blocking` pool used by `ksni`/`zbus`. `strace` shows it waiting on a futex with a 500 ms timeout in a loop, so it wakes twice a second even when idle. It costs no measurable CPU, but it is a steady wakeup caused by the tray library; add it to the tray cost review below.
-- **Not measured:** the window hidden in the tray (the main-thread refresh stops when the pane unmaps, so only the reader and tray threads should remain). There is no way to hide the window from outside the app, so this still needs a check by hand.
+- **Hidden in the tray** was not measured at first (there is no way to hide the window from outside the app). It has since been measured by closing the window by hand; see the table below.
+
+**Phase 2: separate sampling and display refresh intervals** (2026-12-23; release build, default renderer, Temperatures pane, isolated keyfile settings; CPU from `/proc/<pid>/task/*/stat`, which counts in 10 ms ticks; one run per row, so treat small differences as noise):
+
+| Sampling / refresh | Window | Sample window | Total CPU | Wakeups/s | PSS | Private |
+|---|---|---|---|---|---|---|
+| 1.0 s / 1.0 s | visible | 20 s | 0.10% | 7.3 | 32.4 MB | 19.9 MB |
+| 0.1 s / 0.1 s (old coupled behaviour) | visible | 20 s | 0.70% | 53.8 | 32.3 MB | 19.9 MB |
+| 0.1 s / 1.0 s | visible | 20 s | 0.10% | 16.5 | 32.3 MB | 19.9 MB |
+| 0.1 s / 1.0 s | hidden in tray | 20 s | 0.00% | 12.3 | 32.4 MB | 20.0 MB |
+| 0.1 s / 5.0 s | visible | 60 s | 0.05% | 13.0 | 32.3 MB | 19.8 MB |
+
+- Drawing is the dominant cost. Sampling 10x faster (1.0 s to 0.1 s) added no measurable CPU: the `zenf-k10temp` reader rounds to 0.00 s in 20 s and costs only about 9 extra wakeups/s. Redrawing at 0.1 s instead of 1.0 s cost 7x more CPU (0.70% vs 0.10%).
+- Hidden in the tray, the main thread stops (no refresh timer, no frame callbacks) and the total is under the 10 ms tick resolution. Only the reader (10 wakeups/s at 0.1 s) and the `blocking-1` tray thread (2/s) remain. Memory does not drop when hidden.
+- The 5.0 s refresh row used a 60 s window for finer resolution: main thread 2 ticks (0.033%), reader 1 tick (0.017%). The 1 tick of reader CPU is the first non-zero reading for that thread, so the true reader cost is somewhere between 0 and about 0.02%.
+- Memory does not depend on either interval.
 
 - About 96 MB of the default RSS is shared file-backed pages (`libLLVM` 42 MB, GTK, Mesa Vulkan drivers, fonts), not memory owned by our code. The default renderer probes every Vulkan driver, which pulls in LLVM. On the dev machine `gnome-shell` already maps `libLLVM`, `libgallium` and `libgtk-4`, so those pages are largely resident anyway.
 - **Decision**: keep GTK's default GPU renderer (Vulkan). The extra cost over software rendering is roughly 11 MB of PSS and the app's own private memory stays around 16 MB. Avoid the `ngl` renderer, which was the worst on memory (89 MB private).

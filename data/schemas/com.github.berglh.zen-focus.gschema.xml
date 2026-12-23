@@ -26,6 +26,10 @@
         <key name="interval" type="d">
         <default>1.0</default>
         </key>
+        <key name="refresh-interval" type="d">
+        <range min="0.1" max="10.0"/>
+        <default>1.0</default>
+        </key>
         <key name="start-on-startup" type="b">
         <default>false</default>
         </key>
