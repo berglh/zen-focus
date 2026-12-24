@@ -4,6 +4,7 @@
 
 - [Overview](#overview)
 - [What works today](#what-works-today)
+- [Settings](#settings)
 - [Requirements](#requirements)
 - [Layout](#layout)
 - [Build](#build)
@@ -41,7 +42,7 @@ mean, max) and `zenf` prints a temperature snapshot. The Processor Info pane sho
 - Drawing is the main cost, so the Settings page explains that a faster display refresh increases the overhead. Measured on a 5950X (release build, default GTK renderer): sampling at 0.1 s with a 1 s refresh uses about 0.10% of a core with the window open and about 0% while it is hidden in the tray. Redrawing at 0.1 s costs about 0.70%. Memory is about 32 MB PSS whatever the intervals. Details in [docs/PLAN.md](docs/PLAN.md) §10.
 
 **Desktop integration**
-- Native GNOME look: libadwaita, follows the system theme and accent colour, with a Follow System / Light / Dark choice in the window menu.
+- Native GNOME look: libadwaita, follows the system theme and accent colour, with a Follow System / Light / Dark choice under Settings > Appearance.
 - Sidebar and content layout that collapses on narrow windows.
 - Settings stored in GSettings: sampling interval, display refresh interval and run in background. Window size and state are remembered.
 - Tray icon (StatusNotifierItem) with Open Zen Focus and Quit. Double-click or middle-click opens the window.
@@ -52,6 +53,22 @@ mean, max) and `zenf` prints a temperature snapshot. The Processor Info pane sho
 **Not built yet:** the Power pane, `ryzen_smu` readings, CPU vulnerability status, history and graphs, the footer Start button, `--background` start, and start on login.
 
 The tray needs a StatusNotifier host. Ubuntu enables one by default; stock GNOME needs the AppIndicator extension.
+
+## Settings
+
+The Settings pane keeps each description to one short line. The details are here.
+
+| Setting | What it does |
+|---|---|
+| Appearance | Follow System, Light or Dark. Opens a list to choose from. |
+| Sampling interval | How often the sensors are read (0.1 to 10 s). Current, min and max follow every sample, so short spikes are caught. The mean is updated at most once a second. Reading is cheap: under 0.005% of a core at 0.1 s. |
+| Display refresh interval | How often the tables are redrawn (0.1 to 10 s). Drawing is the main cost of the app: about 0.7 ms of CPU per redraw, roughly 0.1% of a core at 1 s and 0.8% at 0.1 s. Nothing is drawn while the window is hidden. |
+| Run in background | Closing the window hides it and the app keeps running in the system tray. Without a tray host, closing quits. |
+| Colour temperatures | Colours each temperature by how close it is to the thermal limit: yellow within 20 °C, orange within 10 °C, red within 5 °C. Values below the cool threshold are light blue. |
+| Cool below | The temperature under which values are light blue (default 45 °C). |
+| CPU thermal limit | 0 reads the limit from the CPU. A chip's own `tempN_crit` is used when it has one. For the CPU, `k10temp` has none, so the limit comes from the `ryzen_smu` PM table, for the table versions this app knows (Vermeer, 90 °C on a 5950X). Set a value here to use your own, for example on a CPU whose table is not known yet. |
+
+A help page in the app is a possible later addition.
 
 ## Requirements
 

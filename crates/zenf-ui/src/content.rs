@@ -11,11 +11,14 @@ use crate::panes::Pane;
 /// the others.
 pub struct Content {
     pub page: adw::NavigationPage,
+    /// Holds the pane page and any sub-page pushed onto it, like the navigation view of GNOME Settings
+    navigation: adw::NavigationView,
+    root: adw::NavigationPage,
     toolbar: adw::ToolbarView,
 }
 
 impl Content {
-    pub fn new(on_reset: impl Fn() + 'static) -> Self {
+    pub fn new(navigation: &adw::NavigationView, on_reset: impl Fn() + 'static) -> Self {
         let toolbar = adw::ToolbarView::builder()
             .top_bar_style(adw::ToolbarStyle::Flat)
             .build();
@@ -25,14 +28,7 @@ impl Content {
             .build();
 
         let menu = gio::Menu::new();
-        let appearance = gio::Menu::new();
-        appearance.append(Some("Follow System"), Some("win.color-scheme::system"));
-        appearance.append(Some("Light"), Some("win.color-scheme::light"));
-        appearance.append(Some("Dark"), Some("win.color-scheme::dark"));
-        menu.append_section(Some("Appearance"), &appearance);
-        let session = gio::Menu::new();
-        session.append(Some("Quit"), Some("app.quit"));
-        menu.append_section(None, &session);
+        menu.append(Some("Quit"), Some("app.quit"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("zenf-menu-symbolic")
             .menu_model(&menu)
@@ -62,17 +58,27 @@ impl Content {
         toolbar.add_bottom_bar(&bottom_bar);
         toolbar.set_reveal_bottom_bars(true);
 
+        // The title of the root page is set in `show`
+        let root = adw::NavigationPage::builder().child(&toolbar).build();
+        navigation.push(&root);
         let page = adw::NavigationPage::builder()
             .visible(true)
-            .child(&toolbar)
+            .child(navigation)
             .build();
-
-        Self { page, toolbar }
+        Self {
+            page,
+            navigation: navigation.clone(),
+            root,
+            toolbar,
+        }
     }
 
     /// Set the pane shown in the content area, along with its title and bottom bar visibility
     pub fn show(&self, pane: &dyn Pane) {
+        // Leave a sub-page, such as Appearance, when another pane is chosen
+        let _ = self.navigation.pop_to_page(&self.root);
         self.page.set_title(pane.title());
+        self.root.set_title(pane.title());
         self.toolbar.set_content(Some(pane.widget()));
         self.toolbar.set_reveal_bottom_bars(pane.bottom_bar());
     }

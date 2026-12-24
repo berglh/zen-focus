@@ -1,7 +1,7 @@
 use adw::prelude::*;
 use zenf_core::APP_NAME;
 
-use crate::config::Config;
+use crate::config::{Config, window_key};
 
 /// Build the primary Zen Focus window with persisted geometry and colour scheme handling
 pub fn build(app: &adw::Application, config: &Config) -> adw::ApplicationWindow {
@@ -14,23 +14,21 @@ pub fn build(app: &adw::Application, config: &Config) -> adw::ApplicationWindow 
 
     // Bind the window dimensions to the stored state
     for (key, property) in [
-        ("width", "default-width"),
-        ("height", "default-height"),
-        ("is-maximized", "maximized"),
-        ("is-fullscreen", "fullscreened"),
+        (window_key::WIDTH, "default-width"),
+        (window_key::HEIGHT, "default-height"),
+        (window_key::IS_MAXIMIZED, "maximized"),
+        (window_key::IS_FULLSCREEN, "fullscreened"),
     ] {
         config.window.bind(key, &window, property).build();
     }
 
-    // The `win.color-scheme` action is backed by the setting, so choosing a value in the
-    // menu stores it and the change handler applies it
-    apply_color_scheme(&config.window.string("color-scheme"));
+    // The Appearance page of Settings stores the choice, and this handler applies it
+    apply_color_scheme(&config.window.string(window_key::COLOR_SCHEME));
     config
         .window
-        .connect_changed(Some("color-scheme"), |settings, key| {
+        .connect_changed(Some(window_key::COLOR_SCHEME), |settings, key| {
             apply_color_scheme(&settings.string(key));
         });
-    window.add_action(&config.window.create_action("color-scheme"));
 
     window
 }

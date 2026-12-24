@@ -9,7 +9,7 @@ use zenf_core::APP_ID;
 use zenf_core::hwmon;
 use zenf_core::monitor::Monitor;
 
-use crate::config::Config;
+use crate::config::{Config, settings_key};
 use crate::content::Content;
 use crate::panes::{About, Pane, Power, Processor, Settings, Temperature};
 use crate::sidebar::{ListItem, Sidebar};
@@ -87,10 +87,10 @@ fn build_ui(app: &adw::Application) {
 
     let monitor = Arc::new(Monitor::start(
         Path::new(hwmon::DEFAULT_ROOT),
-        Duration::from_secs_f64(config.settings.double("interval")),
+        Duration::from_secs_f64(config.settings.double(settings_key::INTERVAL)),
     ));
     config.settings.connect_changed(
-        Some("interval"),
+        Some(settings_key::INTERVAL),
         glib::clone!(
             #[strong]
             monitor,
@@ -102,14 +102,18 @@ fn build_ui(app: &adw::Application) {
     let temperature: Rc<dyn Pane> = Rc::new(Temperature::new(&config, Arc::clone(&monitor)));
     let power: Rc<dyn Pane> = Rc::new(Power::new());
     let processor: Rc<dyn Pane> = Rc::new(Processor::new());
-    let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config));
+    let navigation = adw::NavigationView::new();
+    let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config, &navigation));
     let about: Rc<dyn Pane> = Rc::new(About::new());
 
-    let content = Rc::new(Content::new(glib::clone!(
-        #[strong]
-        monitor,
-        move || monitor.reset()
-    )));
+    let content = Rc::new(Content::new(
+        &navigation,
+        glib::clone!(
+            #[strong]
+            monitor,
+            move || monitor.reset()
+        ),
+    ));
     content.show(temperature.as_ref());
 
     let top_items = vec![
@@ -132,7 +136,7 @@ fn build_ui(app: &adw::Application) {
     let tray = Tray::start();
     let app_settings = config.settings.clone();
     window.connect_close_request(move |window| {
-        if app_settings.boolean("run-in-background") && tray.is_available() {
+        if app_settings.boolean(settings_key::RUN_IN_BACKGROUND) && tray.is_available() {
             window.set_visible(false);
             glib::Propagation::Stop
         } else {

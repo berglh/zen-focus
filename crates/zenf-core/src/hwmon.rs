@@ -134,40 +134,35 @@ pub fn parse_reading(bytes: &[u8], kind: Kind) -> Option<f64> {
 
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+
+    use crate::testutil::TempDir;
 
     /// A throwaway directory standing in for `/sys/class/hwmon`
-    pub struct FakeRoot(PathBuf);
+    pub struct FakeRoot(TempDir);
 
     impl FakeRoot {
         pub fn new(test: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("zenf-{test}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
+            Self(TempDir::new(test))
         }
 
         pub fn path(&self) -> &Path {
-            &self.0
+            self.0.path()
+        }
+
+        /// Write a file below the root, for example `hwmon0/temp1_crit`
+        pub fn write(&self, file: &str, contents: &str) {
+            self.0.write(file, contents);
         }
 
         pub fn add_chip(&self, dir: &str, name: &str, sensors: &[(&str, Option<&str>, &str)]) {
-            let chip = self.0.join(dir);
-            fs::create_dir_all(&chip).unwrap();
-            fs::write(chip.join("name"), format!("{name}\n")).unwrap();
+            self.write(&format!("{dir}/name"), &format!("{name}\n"));
             for (id, label, value) in sensors {
-                fs::write(chip.join(format!("{id}_input")), format!("{value}\n")).unwrap();
+                self.write(&format!("{dir}/{id}_input"), &format!("{value}\n"));
                 if let Some(label) = label {
-                    fs::write(chip.join(format!("{id}_label")), format!("{label}\n")).unwrap();
+                    self.write(&format!("{dir}/{id}_label"), &format!("{label}\n"));
                 }
             }
-        }
-    }
-
-    impl Drop for FakeRoot {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 }
@@ -188,7 +183,7 @@ mod tests {
                 ("temp2", None, "30000"),
             ],
         );
-        std::fs::write(root.path().join("hwmon0/temp1_crit"), "84800\n").unwrap();
+        root.write("hwmon0/temp1_crit", "84800\n");
 
         let chips = discover(root.path());
         assert_eq!(chips[0].sensors[0].limit, Some(84.8));

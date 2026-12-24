@@ -6,10 +6,10 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use zenf_core::monitor::{Group, Monitor};
-use zenf_core::thermal;
+use zenf_core::smu;
 
 use super::Pane;
-use crate::config::Config;
+use crate::config::{Config, settings_key};
 use crate::sensor_table::{Colouring, SensorTable};
 
 /// The Temperatures content pane: one table for each monitored device
@@ -28,7 +28,7 @@ impl Temperature {
 
         let page = adw::PreferencesPage::new();
         // The CPU's thermal limit, from the SMU. It is read once: it does not change.
-        let cpu_limit = thermal::cpu_thermal_limit();
+        let cpu_limit = smu::cpu_thermal_limit();
         let mut tables = Vec::new();
         for (index, device) in devices.iter().enumerate() {
             let is_cpu = device.group == Group::Cpu;
@@ -73,7 +73,7 @@ impl Temperature {
             move |_| refresher.stop()
         ));
         config.settings.connect_changed(
-            Some("refresh-interval"),
+            Some(settings_key::REFRESH_INTERVAL),
             glib::clone!(
                 #[strong]
                 refresher,
@@ -81,7 +81,11 @@ impl Temperature {
             ),
         );
         // Show a change of the colour settings straight away, not at the next refresh
-        for key in ["colour-temperatures", "cool-below", "thermal-limit"] {
+        for key in [
+            settings_key::COLOUR_TEMPERATURES,
+            settings_key::COOL_BELOW,
+            settings_key::THERMAL_LIMIT,
+        ] {
             config.settings.connect_changed(
                 Some(key),
                 glib::clone!(
@@ -107,9 +111,9 @@ struct Refresher {
 
 impl Refresher {
     fn refresh(&self) {
-        let enabled = self.settings.boolean("colour-temperatures");
-        let cool_below = self.settings.double("cool-below");
-        let limit = self.settings.double("thermal-limit");
+        let enabled = self.settings.boolean(settings_key::COLOUR_TEMPERATURES);
+        let cool_below = self.settings.double(settings_key::COOL_BELOW);
+        let limit = self.settings.double(settings_key::THERMAL_LIMIT);
         for (device, table, is_cpu) in &self.tables {
             let colouring = enabled.then_some(Colouring {
                 cool_below,
@@ -124,7 +128,8 @@ impl Refresher {
         self.refresh();
 
         let refresher = Rc::clone(self);
-        let interval = Duration::from_secs_f64(self.settings.double("refresh-interval"));
+        let interval =
+            Duration::from_secs_f64(self.settings.double(settings_key::REFRESH_INTERVAL));
         let source = glib::timeout_add_local(interval, move || {
             refresher.refresh();
             glib::ControlFlow::Continue

@@ -3,8 +3,12 @@
 pub mod cpuinfo;
 pub mod hwmon;
 pub mod monitor;
+pub mod smu;
 pub mod stats;
 pub mod thermal;
+
+#[cfg(test)]
+mod testutil;
 
 pub const APP_ID: &str = "com.github.berglh.zen-focus";
 pub const APP_NAME: &str = "Zen Focus";

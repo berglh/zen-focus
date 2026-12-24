@@ -130,70 +130,48 @@ fn logo_group() -> adw::PreferencesGroup {
     group
 }
 
-/// Version and author
+/// Version and author, as `property` rows like the ones in GNOME Settings > System > About
 fn package_group() -> adw::PreferencesGroup {
-    let list = gtk::ListBox::new();
-    list.add_css_class("box_shadow");
-
     // TODO: Bring in the version from the Git tag or commit
-    let version_row = lb::row(
-        "Version",
-        lb::RowOpts {
-            css: &["box-list-top", "box-list"],
-            ..Default::default()
-        },
-    );
-    lb::add_to_row(
-        &version_row,
-        &lb::text(&format!("v{VERSION}"), true, &["box-list-value"]),
-    );
-
-    let author_row = lb::row(
-        "Author",
-        lb::RowOpts {
-            css: &["box-list-bottom", "box-list"],
-            ..Default::default()
-        },
-    );
-    lb::add_to_row(
-        &author_row,
-        &lb::text("Berg Lloyd-Haig", false, &["box-list-value"]),
-    );
-
-    list.append(&version_row);
-    list.append(&author_row);
-
     let group = adw::PreferencesGroup::new();
-    group.add(&list);
+    group.add(&property_row("Version", &format!("v{VERSION}")));
+    group.add(&property_row("Author", "Berg Lloyd-Haig"));
     group
+}
+
+/// A dimmed title with the selectable value below it (the text is Pango markup, so it must
+/// not contain `&` or `<`)
+fn property_row(title: &str, value: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(value)
+        .subtitle_selectable(true)
+        .build();
+    row.add_css_class("property");
+    row
 }
 
 /// Libraries with an expander
 fn libraries_group() -> adw::PreferencesGroup {
-    let expander = adw::ExpanderRow::builder().title("Libraries").build();
-    expander.set_css_classes(&["expander"]);
-
-    for package in PACKAGES {
-        let row = lb::row(
-            package.title,
-            lb::RowOpts {
-                desc: Some(package.desc),
-                tooltip: Some(package.tooltip),
-                css: &["expander_list"],
-                desc_css: &["box-list-value"],
-            },
-        );
-        for link in package.links {
-            lb::add_to_row(
-                &row,
-                &lb::link_button(link.label, link.uri, link.rmargin, link.css),
-            );
-        }
-        expander.add_row(&row);
-    }
-
+    let rows: Vec<lb::InfoRow> = PACKAGES
+        .iter()
+        .map(|package| {
+            let mut row = lb::InfoRow::new(package.title)
+                .description(package.desc)
+                .tooltip(package.tooltip);
+            for link in package.links {
+                row = row.extra(&lb::link_button(
+                    link.label,
+                    link.uri,
+                    link.rmargin,
+                    link.css,
+                ));
+            }
+            row
+        })
+        .collect();
     let group = adw::PreferencesGroup::new();
-    group.add(&expander);
+    group.add(&lb::info_expander("Libraries", &rows));
     group
 }
 

@@ -1,89 +1,150 @@
-//! Constructors for `gtk::ListBoxRow` objects and the widgets placed in them.
+//! Reusable lists of rows: a title on the left, then an optional description, a dimmed value
+//! and any extra widgets, such as link buttons, on the right.
 //!
-//! Each row is a `gtk::Box` inside a `gtk::ListBoxRow`, and extra widgets are appended
-//! to that box with [`add_to_row`]. This is a common pattern for the list rows in this
-//! application.
-
+//! The About and Processor Info panes both build their lists here, so every list looks the
+//! same. The list is a libadwaita `boxed-list`, so the background, separators, corners and
+//! shadow come from libadwaita and match the GNOME Settings app in both styles. The text is styled
+//! like a `property` row there: the title (left) is dimmed and small, the value (right) is plain.
+//! Both come from libadwaita classes (`dim-label`, `caption`), so there is no CSS of ours.
 use adw::prelude::*;
 use gtk::gdk;
 
+/// One row of an info list
 #[derive(Default)]
-pub struct RowOpts<'a> {
-    pub desc: Option<&'a str>,
-    pub tooltip: Option<&'a str>,
-    pub css: &'a [&'a str],
-    pub desc_css: &'a [&'a str],
+pub struct InfoRow {
+    title: String,
+    description: Option<String>,
+    tooltip: Option<String>,
+    value: Option<String>,
+    extras: Vec<gtk::Widget>,
 }
 
-/// Returns the template `gtk::ListBoxRow` for Zen Focus.
-///
-/// The title label is placed in its own box, optionally followed by a description label.
-pub fn row(title: &str, opts: RowOpts) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.set_margin_top(0);
-    row.set_margin_bottom(0);
-    row.set_size_request(0, 51);
-    row.set_hexpand(true);
-    row.set_vexpand(false);
-    if !opts.css.is_empty() {
-        row.set_css_classes(opts.css);
-    }
-
-    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    row_box.set_hexpand(true);
-    row_box.set_halign(gtk::Align::Fill);
-    row_box.set_valign(gtk::Align::Center);
-    row_box.set_margin_start(12);
-    row_box.set_margin_end(12);
-
-    let label = gtk::Label::new(Some(title));
-    label.set_margin_end(7);
-    label.set_vexpand(false);
-
-    let label_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    label_box.set_halign(gtk::Align::Fill);
-    label_box.set_hexpand(true);
-    label_box.set_margin_end(7);
-    label_box.set_vexpand(false);
-    label_box.append(&label);
-
-    if let Some(tooltip) = opts.tooltip {
-        label.set_tooltip_text(Some(tooltip));
-    }
-    if let Some(desc) = opts.desc {
-        label.set_margin_end(2);
-        let description = gtk::Label::new(Some(desc));
-        description.set_vexpand(false);
-        if !opts.desc_css.is_empty() {
-            description.set_css_classes(opts.desc_css);
+impl InfoRow {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
         }
-        label_box.append(&description);
     }
 
-    row_box.append(&label_box);
-    row.set_child(Some(&row_box));
-    row
+    /// Dimmed text right after the title, for example "(DKMS)"
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// A tooltip on the title
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// A dimmed value on the right. A line break in the text starts a second line.
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    /// A widget at the right end of the row, after the value
+    pub fn extra(mut self, widget: &impl IsA<gtk::Widget>) -> Self {
+        self.extras.push(widget.upcast_ref::<gtk::Widget>().clone());
+        self
+    }
+
+    fn build(&self) -> gtk::ListBoxRow {
+        let row = gtk::ListBoxRow::builder()
+            .activatable(false)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        // The height of a libadwaita row, so these rows match the headers and the settings rows
+        row.set_size_request(0, 50);
+
+        let row_box = gtk::Box::builder()
+            .halign(gtk::Align::Fill)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+
+        // Dimmed and small, like the title of a `property` row in GNOME Settings
+        let title = gtk::Label::builder()
+            .label(self.title.as_str())
+            .vexpand(false)
+            .margin_end(7)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        title.set_tooltip_text(self.tooltip.as_deref());
+        let title_box = gtk::Box::builder()
+            .halign(gtk::Align::Fill)
+            .hexpand(true)
+            .vexpand(false)
+            .margin_end(7)
+            .build();
+        title_box.append(&title);
+        if let Some(description) = &self.description {
+            title.set_margin_end(2);
+            title_box.append(
+                &gtk::Label::builder()
+                    .label(description.as_str())
+                    .vexpand(false)
+                    .css_classes(["dim-label", "caption"])
+                    .build(),
+            );
+        }
+        row_box.append(&title_box);
+
+        if let Some(value) = &self.value {
+            row_box.append(&value_label(value));
+        }
+        for extra in &self.extras {
+            row_box.append(extra);
+        }
+        row.set_child(Some(&row_box));
+        row
+    }
 }
 
-/// Appends a widget to the primary box of a row created by [`row`]
-pub fn add_to_row(row: &gtk::ListBoxRow, widget: &impl IsA<gtk::Widget>) {
-    if let Some(row_box) = row.child().and_downcast::<gtk::Box>() {
-        row_box.append(widget);
-    }
+/// The value on the right of a row, selectable for copying. It never wraps; a line break in the text starts a
+/// second line, right aligned.
+fn value_label(text: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .selectable(true)
+        .justify(gtk::Justification::Right)
+        .xalign(1.0)
+        .valign(gtk::Align::Center)
+        .build()
 }
 
-/// Returns a `gtk::Box` with a `gtk::Label` as its child
-pub fn text(text: &str, selectable: bool, css: &[&str]) -> gtk::Box {
-    let text_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let label = gtk::Label::new(Some(text));
-    if selectable {
-        label.set_selectable(true);
+/// A list of rows in a rounded, shadowed box
+pub fn info_list(rows: &[InfoRow]) -> gtk::ListBox {
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    for row in rows {
+        list.append(&row.build());
     }
-    if !css.is_empty() {
-        label.set_css_classes(css);
+    list
+}
+
+/// An info list in a preferences group with a title
+pub fn info_group(title: &str, rows: &[InfoRow]) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title(title).build();
+    group.add(&info_list(rows));
+    group
+}
+
+/// Rows inside an expander
+pub fn info_expander(title: &str, rows: &[InfoRow]) -> adw::ExpanderRow {
+    let expander = adw::ExpanderRow::builder().title(title).build();
+    expander.set_css_classes(&["expander"]);
+    for row in rows {
+        expander.add_row(&row.build());
     }
-    text_box.append(&label);
-    text_box
+    expander
 }
 
 /// Returns a `gtk::Box` with a `gtk::LinkButton` as its child

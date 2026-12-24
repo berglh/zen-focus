@@ -1,7 +1,8 @@
 use adw::prelude::*;
+use gtk::glib;
 
-use super::Pane;
-use crate::config::Config;
+use super::{Pane, appearance};
+use crate::config::{Config, settings_key, window_key};
 
 /// The Settings content pane
 pub struct Settings {
@@ -9,15 +10,19 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(config: &Config) -> Self {
-        let adjustment =
-            gtk::Adjustment::new(config.settings.double("interval"), 0.1, 10.0, 0.1, 1.0, 0.0);
+    /// `navigation` is where sub-pages, like Appearance, are pushed
+    pub fn new(config: &Config, navigation: &adw::NavigationView) -> Self {
+        let adjustment = gtk::Adjustment::new(
+            config.settings.double(settings_key::INTERVAL),
+            0.1,
+            10.0,
+            0.1,
+            1.0,
+            0.0,
+        );
         let interval_seconds = adw::SpinRow::builder()
-            .title("Sampling interval (seconds)")
-            .subtitle(
-                "How often the sensors are read. Current, min and max follow every sample; \
-                 the mean is updated once a second.",
-            )
+            .title("Sampling interval")
+            .subtitle("How often the sensors are read in seconds")
             .digits(1)
             .snap_to_ticks(true)
             .can_focus(true)
@@ -26,10 +31,10 @@ impl Settings {
             .build();
         config
             .settings
-            .bind("interval", &interval_seconds, "value")
+            .bind(settings_key::INTERVAL, &interval_seconds, "value")
             .build();
         let refresh_adjustment = gtk::Adjustment::new(
-            config.settings.double("refresh-interval"),
+            config.settings.double(settings_key::REFRESH_INTERVAL),
             0.1,
             10.0,
             0.1,
@@ -37,12 +42,8 @@ impl Settings {
             0.0,
         );
         let refresh_seconds = adw::SpinRow::builder()
-            .title("Display refresh interval (seconds)")
-            .subtitle(
-                "How often the tables are redrawn. A faster refresh increases the overhead of \
-                 this app: each redraw costs about 0.7 ms of CPU, roughly 0.1% of a core at 1 s \
-                 and 0.8% at 0.1 s.",
-            )
+            .title("Display refresh interval")
+            .subtitle("How often the tables are redrawn in seconds, faster uses more CPU")
             .digits(1)
             .snap_to_ticks(true)
             .can_focus(true)
@@ -51,7 +52,7 @@ impl Settings {
             .build();
         config
             .settings
-            .bind("refresh-interval", &refresh_seconds, "value")
+            .bind(settings_key::REFRESH_INTERVAL, &refresh_seconds, "value")
             .build();
 
         let run_in_background = adw::SwitchRow::builder()
@@ -60,23 +61,28 @@ impl Settings {
             .build();
         config
             .settings
-            .bind("run-in-background", &run_in_background, "active")
+            .bind(
+                settings_key::RUN_IN_BACKGROUND,
+                &run_in_background,
+                "active",
+            )
             .build();
 
         let colour_temperatures = adw::SwitchRow::builder()
             .title("Colour temperatures")
-            .subtitle(
-                "Colour the values by how close they are to the CPU's thermal limit: yellow within \
-                 20 °C, orange within 10 °C and red within 5 °C. Cool values are light blue.",
-            )
+            .subtitle("Colour values by how close they are to the thermal limit")
             .build();
         config
             .settings
-            .bind("colour-temperatures", &colour_temperatures, "active")
+            .bind(
+                settings_key::COLOUR_TEMPERATURES,
+                &colour_temperatures,
+                "active",
+            )
             .build();
 
         let cool_adjustment = gtk::Adjustment::new(
-            config.settings.double("cool-below"),
+            config.settings.double(settings_key::COOL_BELOW),
             0.0,
             100.0,
             1.0,
@@ -85,7 +91,7 @@ impl Settings {
         );
         let cool_below = adw::SpinRow::builder()
             .title("Cool below (°C)")
-            .subtitle("Values under this temperature are shown in light blue.")
+            .subtitle("Show values below this temperature in light blue")
             .snap_to_ticks(true)
             .can_focus(true)
             .selectable(false)
@@ -93,11 +99,11 @@ impl Settings {
             .build();
         config
             .settings
-            .bind("cool-below", &cool_below, "value")
+            .bind(settings_key::COOL_BELOW, &cool_below, "value")
             .build();
 
         let limit_adjustment = gtk::Adjustment::new(
-            config.settings.double("thermal-limit"),
+            config.settings.double(settings_key::THERMAL_LIMIT),
             0.0,
             125.0,
             1.0,
@@ -106,10 +112,7 @@ impl Settings {
         );
         let thermal_limit = adw::SpinRow::builder()
             .title("CPU thermal limit (°C)")
-            .subtitle(
-                "0 uses the limit read from the CPU, when it can be read. Set a value to use \
-                 your own, for example when the CPU does not report one.",
-            )
+            .subtitle("Use 0 to read the limit from the CPU (if retrievable)")
             .snap_to_ticks(true)
             .can_focus(true)
             .selectable(false)
@@ -117,7 +120,7 @@ impl Settings {
             .build();
         config
             .settings
-            .bind("thermal-limit", &thermal_limit, "value")
+            .bind(settings_key::THERMAL_LIMIT, &thermal_limit, "value")
             .build();
 
         // The two thresholds only matter while the colours are on
@@ -131,13 +134,44 @@ impl Settings {
         let colour_group = adw::PreferencesGroup::builder()
             .title("Temperature colours")
             .build();
-        colour_group.add_css_class("settings-group");
         colour_group.add(&colour_temperatures);
         colour_group.add(&cool_below);
         colour_group.add(&thermal_limit);
+        // Opens the Appearance page, like the Alert Sound row of GNOME Settings (a CcListRow:
+        // the current value, then an arrow)
+        let appearance_value = gtk::Label::builder()
+            .label(appearance::label(
+                &config.window.string(window_key::COLOR_SCHEME),
+            ))
+            .valign(gtk::Align::Center)
+            .css_classes(["dim-label"])
+            .build();
+        config.window.connect_changed(
+            Some(window_key::COLOR_SCHEME),
+            glib::clone!(
+                #[weak]
+                appearance_value,
+                move |settings, key| {
+                    appearance_value.set_label(appearance::label(&settings.string(key)));
+                }
+            ),
+        );
+        let appearance_row = adw::ActionRow::builder()
+            .title("Appearance")
+            .activatable(true)
+            .build();
+        appearance_row.add_suffix(&appearance_value);
+        appearance_row.add_suffix(&gtk::Image::from_icon_name("zenf-next-symbolic"));
+        appearance_row.connect_activated(glib::clone!(
+            #[weak]
+            navigation,
+            #[strong]
+            config,
+            move |_| navigation.push(&appearance::page(&config))
+        ));
 
         let preferences_group = adw::PreferencesGroup::new();
-        preferences_group.add_css_class("settings-group");
+        preferences_group.add(&appearance_row);
         preferences_group.add(&interval_seconds);
         preferences_group.add(&refresh_seconds);
         preferences_group.add(&run_in_background);

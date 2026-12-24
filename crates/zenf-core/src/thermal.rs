@@ -1,21 +1,15 @@
-//! Temperature bands relative to a thermal limit, and where the CPU's limit comes from.
+//! Temperature bands relative to a thermal limit.
 //!
 //! A band says how close a temperature is to the limit: critical within 5 °C of it, hot
-//! within 10 °C, warm within 20 °C. Below 45 °C (configurable) a value is cool. The limit
-//! comes from the chip's `tempN_crit` file when it has one. `k10temp` has none, so for the
-//! CPU it is read from the `ryzen_smu` PM table instead, for the table versions whose layout
-//! is known.
-use std::fs;
-use std::path::Path;
-
-pub const SMU_ROOT: &str = "/sys/kernel/ryzen_smu_drv";
+//! within 10 °C, warm within 20 °C. Below a configurable temperature a value is cool. The
+//! limit comes from the chip's `tempN_crit` file when it has one, or for the CPU from the
+//! `ryzen_smu` PM table (see [`crate::smu`]). The default of the cool threshold is in the
+//! GSettings schema.
 
 /// A temperature this close to the limit, or closer, is critical
 pub const CRITICAL_MARGIN: f64 = 5.0;
 pub const HOT_MARGIN: f64 = 10.0;
 pub const WARM_MARGIN: f64 = 20.0;
-/// The default for "cool below"
-pub const DEFAULT_COOL_BELOW: f64 = 45.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Band {
@@ -61,33 +55,6 @@ pub fn band(temperature: f64, limit: Option<f64>, cool_below: f64) -> Band {
     }
 }
 
-/// PM table versions whose thermal limit offset is known, from the Vermeer dumps in the plan
-const THERMAL_LIMIT_OFFSETS: &[(u32, usize)] = &[(0x0038_0805, 0x010)];
-
-/// The CPU's thermal limit in °C from the `ryzen_smu` PM table, if the driver is loaded
-/// and the table version is known
-pub fn cpu_thermal_limit() -> Option<f64> {
-    thermal_limit_from(Path::new(SMU_ROOT))
-}
-
-/// Like [`cpu_thermal_limit`], reading from an explicit driver directory
-pub fn thermal_limit_from(root: &Path) -> Option<f64> {
-    let version = fs::read(root.join("pm_table_version")).ok()?;
-    let version = u32::from_le_bytes(version.get(..4)?.try_into().ok()?);
-    let (_, offset) = THERMAL_LIMIT_OFFSETS
-        .iter()
-        .find(|(known, _)| *known == version)?;
-    let table = fs::read(root.join("pm_table")).ok()?;
-    parse_limit(&table, *offset)
-}
-
-/// A plausible limit is a finite float between 50 and 125 °C, anything else is not trusted
-fn parse_limit(table: &[u8], offset: usize) -> Option<f64> {
-    let bytes: [u8; 4] = table.get(offset..offset + 4)?.try_into().ok()?;
-    let value = f32::from_le_bytes(bytes);
-    (50.0..=125.0).contains(&value).then_some(f64::from(value))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,42 +88,5 @@ mod tests {
     fn normal_values_have_no_class() {
         assert_eq!(Band::Normal.css_class(), None);
         assert_eq!(Band::Critical.css_class(), Some("temp-critical"));
-    }
-
-    #[test]
-    fn reads_the_limit_from_a_known_table_version() {
-        let mut table = vec![0u8; 64];
-        table[0x10..0x14].copy_from_slice(&90.0f32.to_le_bytes());
-        assert_eq!(parse_limit(&table, 0x10), Some(90.0));
-    }
-
-    #[test]
-    fn rejects_implausible_limits_and_short_tables() {
-        let mut table = vec![0u8; 64];
-        assert_eq!(parse_limit(&table, 0x10), None);
-        table[0x10..0x14].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert_eq!(parse_limit(&table, 0x10), None);
-        table[0x10..0x14].copy_from_slice(&4096.0f32.to_le_bytes());
-        assert_eq!(parse_limit(&table, 0x10), None);
-        assert_eq!(parse_limit(&table[..8], 0x10), None);
-    }
-
-    #[test]
-    fn unknown_table_versions_and_a_missing_driver_give_no_limit() {
-        let dir = std::env::temp_dir().join(format!("zenf-smu-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("pm_table_version"), 0x0054_0004u32.to_le_bytes()).unwrap();
-        fs::write(dir.join("pm_table"), vec![0u8; 64]).unwrap();
-        assert_eq!(thermal_limit_from(&dir), None);
-
-        let mut table = vec![0u8; 64];
-        table[0x10..0x14].copy_from_slice(&90.0f32.to_le_bytes());
-        fs::write(dir.join("pm_table_version"), 0x0038_0805u32.to_le_bytes()).unwrap();
-        fs::write(dir.join("pm_table"), table).unwrap();
-        assert_eq!(thermal_limit_from(&dir), Some(90.0));
-
-        let _ = fs::remove_dir_all(&dir);
-        assert_eq!(thermal_limit_from(&dir), None);
     }
 }

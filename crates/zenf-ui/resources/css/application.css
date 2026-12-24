@@ -1,364 +1,185 @@
 /*
-    Contains the CSS for the Adw.ApplicationWindow which contains an Adw.NavigationSplitView
+ * Zen Focus application styles.
+ *
+ * Follows GNOME Settings (gnome-control-center, shell/style.css): libadwaita widgets keep their own
+ * look and we only add what they do not have. Same syntax as there: two-space indent, one declaration
+ * per line, CSS variables (var(--accent-bg-color)) and color-mix(in srgb, ...) instead of the GTK3
+ * @names and alpha().
+ * Variables: https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html
+ * Conventions: see AGENTS.md.
+ */
 
-    NavigationSplitView is the main widget used in the Adw library. It is a container
-    that allows you to have a sidebar and a content area. The sidebar can be collapsed
-    and expanded by the user.
+/* ### Sidebar ###
+ * The list in sidebar.rs has libadwaita's navigation-sidebar class, as in GNOME Settings
+ * (shell/cc-panel-list.blp). libadwaita draws its background, rows, hover and selection. We add only
+ * the accent outline around the selected row. */
+.navigation-sidebar > row:selected {
+  outline-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent);
+  outline-width: 1px;
+  outline-offset: -1px;
+}
 
-    https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/class.NavigationSplitView.html#css-nodes
-*/
-
-/*  ### Sidebar ###  */
-
-/* Sidbar title */
+/* The title in the sidebar header bar */
 .sidebar-title-start {
-    font-weight: 700;
-    font-family: 'Ubuntu';
-    font-style: italic;
-    padding-right: 0px;
-    margin-right: 0px;
+  font-weight: 700;
+  font-family: 'Ubuntu';
+  font-style: italic;
+  padding-right: 0px;
+  margin-right: 0px;
 }
+
 .sidebar-title-end {
-    font-weight: 400;
-    font-family: 'Ubuntu';
-    font-style: italic;
-    padding-left: 1px;
-    margin-left: 1px;
-}
-/* Expanded sidebar window focused */
-navigation-split-view widget.sidebar-pane navigation-view-page {
-    /* background-color: @headerbar_bg_color; */ /* Hides the sidebar separator */
-    border-right-width: 5px;
-}
-navigation-split-view widget.sidebar-pane toolbarview list {
-    background-color: @headerbar_bg_color;
-    border-right-width: 1px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-}
-navigation-split-view widget.sidebar-pane list {
-    padding-bottom: 6px;
-    padding-top: 6px;
-}
-/* Expanded sidebar window deselected */
-navigation-split-view widget.sidebar-pane navigation-view-page:backdrop {
-    background-color: @sidebar_backdrop_color;
-    border-right-width: 1px;
-}
-navigation-split-view widget.sidebar-pane toolbarview list:backdrop {
-    background-color: @sidebar_backdrop_color;
-    border-right-width: 1px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-}
-/* Collapsed sidebar */
-navigation-split-view navigation-view-page toolbarview list {
-    background-color: @theme_bg_color;
-    border-right-width: 1px;
-    padding-bottom: 6px;
-    padding-top: 6px;
-}
-/* Sidebar Action Row Button settings */
-.action-row-rounded box box {
-    margin-top: 2px;
-    margin-bottom: 2px;     
-}
-.action-row-rounded {
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    border-bottom-left-radius: 6px;
-    border-bottom-right-radius: 6px;
-    min-height: 36px;
-    font-weight: 400;
-    line-height: 36px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-    margin-bottom: 2px;
-    margin-top: 2px;
-}
-.action-row-rounded box {
-    min-height: 36px;
-    line-height: 36px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-}
-.action-row-rounded:selected {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-    outline-color: alpha(@theme_selected_bg_color, 0.3);
-    outline-width: 1px;
-    outline-offset: -1px;
-    min-height: 36px;
-    font-weight: 400;
-    line-height: 36px;
+  font-weight: 400;
+  font-family: 'Ubuntu';
+  font-style: italic;
+  padding-left: 1px;
+  margin-left: 1px;
 }
 
-
-/* ### Content Pane ### */
-navigation-split-view widget.content-pane label.title {
-    font-weight: 500;
-}
 navigation-split-view widget.sidebar-pane revealer.top-bar {
-    font-weight: 700;
+  font-weight: 700;
 }
 
-
-/* Boxed Lists for Adw.PrefencesPage */
-.box_shadow {
-    /* 0px 0px 0px 1px rgba(0,0,0,0.03), 0px 1px 3px 1px rgba(0,0,0,0.07), */
-    box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.03), 0px 1px 3px 1px rgba(0,0,0,0.07), 0px 2px 6px 2px rgba(0,0,0,0.03);
-    border-top-left-radius: 12px;
-    border-top-right-radius: 12px;
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-    padding-top: 0px;
-    padding-bottom: 0px;
-}
-.box-list {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-    min-height: 36px;
-    line-height: 36px;
-    padding-bottom: 2px;
-    padding-top: 2px;
-    padding-left: 2px;
-    padding-right: 2px;
-}
-.box-list-top {
-    border-bottom-width: 1px;
-    border-color: @headerbar_shade_color;
-    border-top-left-radius: 12px;
-    border-top-right-radius: 12px;
-    margin-bottom: 1px;
-}
-.box-list-bottom {
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-}
-.box-list-value {
-    font-weight: 400;
-    opacity: 0.55;
-}
-
-
-/* ### Expander Row for Adw.PrefencesPage ###
-
-The expander row classes are used to style the Adw.ExpanderRow widget. This widget
-is used to create expandable rows in a list.
-https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/class.ExpanderRow.html#css-nodes
-*/
-/* Expander Header Row Outer */
-.boxed-list {
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-    padding-bottom: 0px;
-    padding-left: 0px;
-    padding-right: 0px;
-    padding-top: 0px;
-}
-/* Expander Header Row Inner */
-.expander row.header {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-    border-top-left-radius: 12px;
-    border-top-right-radius: 12px;
-    border-bottom-width: 0px;
-    border-top-width: 0px;
-    border-color: @headerbar_shade_color;
-    margin-bottom: 0px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-}
-/* Expander Header Row Title */
-.expander row.header label.title {
-    font-weight: 400;
-}
-/* Expander Header Row List
-   Required to set the container Gtk.ListBox style of the expander row */
-.expander list  {
-    border-bottom-width: 0px;
-    border-image-width: 0px;
-    border-top-width: 0px;
-    margin-bottom: 0px;
-    margin-top: 0px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-    padding-left: 0px;
-    padding-right: 0px;
-    min-height: 0px;
-}
-/* Expander List Rows */
-.expander_list {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-    border-color: @headerbar_shade_color;
-    /*border-image-width: 1px;*/
-    border-bottom-width: 0px;
-    border-top-width: 1px;
-    margin-bottom: 0px;
-    margin-top: 1px;
-    min-height: 0px;
-    padding-bottom: 0px;
-    padding-top: 0px;
-    padding-left: 0px;
-    padding-right: 0px;
-}
+/* ### Lists and cards ###
+ * Lists, cards and expanders use libadwaita's own styles, so they look like the GNOME Settings app in
+ * the light and the dark style: `.boxed-list` (the GtkListBox in constructors/list_box.rs and every
+ * AdwPreferencesGroup) and `.card`. They provide the background (--card-bg-color), the separators
+ * between rows (--card-shade-color), the corners and the shadow. The text of an info row uses the
+ * libadwaita classes `dim-label` and `caption` for the title, like a `property` row in Settings,
+ * so there is no CSS for it here.
+ * Do not set backgrounds, borders, corners or separators on rows. A fixed colour or an extra separator
+ * is right in one style and wrong in the other. */
 
 /* ### Button Classes ### */
-.box_containing_button {
-    min-height: 26px;
-}
-.row_box {
-    margin-bottom: 6px;
-    margin-top: 6px;
-}
 .orange_button {
-    background-color: alpha(@orange_5, 0.7);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--orange-5) 70%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .orange_button:hover {
-    background-color: alpha(@orange_5, 0.9);
+  background-color: color-mix(in srgb, var(--orange-5) 90%, transparent);
 }
 .black_button {
-    background-color: alpha(@dark_4, 0.8);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--dark-4) 80%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .black_button:hover {
-    background-color: alpha(@dark_4, 0.6);
+  background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
 }
 .blue_button {
-    background-color: alpha(@blue_5, 0.7);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--blue-5) 70%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .blue_button:hover {
-    background-color: alpha(@blue_5, 1.0);
+  background-color: color-mix(in srgb, var(--blue-5) 100%, transparent);
 }
 .grey_button {
-    background-color: alpha(@dark_4, 0.6);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .grey_button:hover {
-    background-color: alpha(@dark_4, 0.4);
+  background-color: color-mix(in srgb, var(--dark-4) 40%, transparent);
 }
 .green_button {
-    background-color: alpha(@green_4, 0.5);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .green_button:hover {
-    background-color: alpha(@green_4, 0.5);
-    opacity: 1.0;
+  background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
+  opacity: 1.0;
 }
 .green_arrow {
-    background-color: alpha(@green_5, 0.9);
+  background-color: color-mix(in srgb, var(--green-5) 90%, transparent);
 }
 .green_arrow:hover {
-    background-color: alpha(@green_2, 1.0);
-    opacity: 1.0;
+  background-color: color-mix(in srgb, var(--green-2) 100%, transparent);
+  opacity: 1.0;
 }
 .purple_button {
-    background-color: alpha(@purple_2, 0.9);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--purple-2) 90%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .purple_button:hover {
-    background-color: alpha(@purple_3, 0.9);
-    opacity: 1.0;
+  background-color: color-mix(in srgb, var(--purple-3) 90%, transparent);
+  opacity: 1.0;
 }
 .yellow_button {
-    background-color: alpha(@yellow_4, 0.8);
-    font-weight: 550;
-    padding-bottom: 0px;
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 0px;
+  background-color: color-mix(in srgb, var(--yellow-4) 80%, transparent);
+  font-weight: 550;
+  padding-bottom: 0px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-top: 0px;
 }
 .yellow_button:hover {
-    background-color: alpha(@yellow_4, 1.0);
-    opacity: 1.0;
+  background-color: color-mix(in srgb, var(--yellow-4) 100%, transparent);
+  opacity: 1.0;
 }
 
 /* ### Sensor tables ###
    The cells are plain labels in a column view. Tabular numerals keep the digits aligned. */
 columnview.sensor-table {
-    background-color: transparent;
+  background-color: transparent;
 }
 columnview.sensor-table row cell {
-    padding: 3px 8px;
+  padding: 3px 8px;
 }
 .numeric {
-    font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
 }
 
 /* ### Logo ###
-   The symbolic accent colour defaults to @accent_color, which libadwaita lightens on dark
-   themes. The logo uses the saturated @accent_bg_color, like the window accent. */
+   The symbolic accent colour defaults to var(--accent-color), which libadwaita lightens on dark
+   themes. The logo uses the saturated var(--accent-bg-color), like the window accent. */
 .zenf-logo {
-    -gtk-icon-palette: error @error_color, warning @warning_color, success @success_color, accent @accent_bg_color;
+  -gtk-icon-palette: error var(--error-color), warning var(--warning-color), success var(--success-color), accent var(--accent-bg-color);
 }
 
-
-/* ### Processor info rows ###
-   The line between the first two About rows is not a border. .box-list-top sets
-   border-bottom-width, but no border-style, so GTK computes the width as 0, and the visible
-   line is the 1px margin below the row showing the list behind it. The rows in between use
-   the same 1px margin, and nothing else, so every separator looks the same. .box-list also
-   sets line-height: 36px, which would spread a two-line value too far apart, so the values
-   use a normal line height. */
-.box-list-separator {
-    margin-bottom: 1px;
-}
-
-.info-value {
-    line-height: 1.3;
-}
-
-/* ### Settings rows ###
-   Same background as the About rows (.box-list) and the expander headers. */
-.settings-group row {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-}
 
 /* ### Processor info feature chips ###
    Supported features are tinted with the accent colour, missing ones are dimmed. */
+/* The box around the chips. The .card class (libadwaita) gives it the background, corners and shadow. */
 .feature-card {
-    background-color: alpha(@theme_selected_fg_color, 0.1);
-    border-radius: 12px;
-    padding: 12px;
+  padding: 12px;
 }
 
 .feature-chip {
-    font-family: monospace;
-    font-size: 0.9em;
-    padding: 2px 8px;
-    border-radius: 999px;
+  font-family: monospace;
+  font-size: 0.9em;
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .feature-present {
-    background-color: alpha(@accent_bg_color, 0.3);
+  background-color: color-mix(in srgb, var(--accent-bg-color) 30%, transparent);
 }
 
 .feature-missing {
-    background-color: alpha(@theme_fg_color, 0.06);
-    opacity: 0.5;
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+  opacity: 0.5;
 }
 
 /* ### Temperature colours ###
@@ -368,22 +189,255 @@ columnview.sensor-table row cell {
    style and lighter in the dark style. The first declaration is the fallback if that is not
    supported. Critical values are also bold, so they do not rely on colour alone. */
 .temp-cool {
-    color: var(--blue-2);
-    color: oklab(from var(--blue-2) var(--standalone-color-oklab));
+  color: var(--blue-2);
+  color: oklab(from var(--blue-2) var(--standalone-color-oklab));
 }
 
 .temp-warm {
-    color: var(--yellow-3);
-    color: oklab(from var(--yellow-3) var(--standalone-color-oklab));
+  color: var(--yellow-3);
+  color: oklab(from var(--yellow-3) var(--standalone-color-oklab));
 }
 
 .temp-hot {
-    color: var(--orange-3);
-    color: oklab(from var(--orange-3) var(--standalone-color-oklab));
+  color: var(--orange-3);
+  color: oklab(from var(--orange-3) var(--standalone-color-oklab));
 }
 
 .temp-critical {
-    color: var(--red-3);
-    color: oklab(from var(--red-3) var(--standalone-color-oklab));
-    font-weight: 500;
+  color: var(--red-3);
+  color: oklab(from var(--red-3) var(--standalone-color-oklab));
+  font-weight: 500;
 }
+
+/* ### Unused, kept for review ###
+   Nothing in the Rust code uses these classes any more, or ever did. Delete them once reviewed.
+   The first group was replaced by libadwaita's boxed-list.
+
+   .box_shadow, .box-list, .box-list-top, .box-list-bottom, .box-list-value: the About list,
+   replaced by libadwaita's boxed-list.
+
+   .box_shadow {
+       box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.03), 0px 1px 3px 1px rgba(0,0,0,0.07), 0px 2px 6px 2px rgba(0,0,0,0.03);
+       border-top-left-radius: 12px;
+       border-top-right-radius: 12px;
+       border-bottom-left-radius: 12px;
+       border-bottom-right-radius: 12px;
+       padding-top: 0px;
+       padding-bottom: 0px;
+   }
+   .box-list {
+       background-color: alpha(@theme_selected_fg_color, 0.1);
+       min-height: 36px;
+       line-height: 36px;
+       padding-bottom: 2px;
+       padding-top: 2px;
+       padding-left: 2px;
+       padding-right: 2px;
+   }
+   .box-list-top {
+       border-bottom-width: 1px;
+       border-color: @headerbar_shade_color;
+       border-top-left-radius: 12px;
+       border-top-right-radius: 12px;
+       margin-bottom: 1px;
+   }
+   .box-list-bottom {
+       border-bottom-left-radius: 12px;
+       border-bottom-right-radius: 12px;
+   }
+   .box-list-value {
+       font-weight: 400;
+       opacity: 0.55;
+   }
+
+   .expander_list: the rows inside the About expander, now libadwaita's own nested rows.
+
+   .expander_list {
+       background-color: alpha(@theme_selected_fg_color, 0.1);
+       border-color: @headerbar_shade_color;
+       border-bottom-width: 0px;
+       border-top-width: 1px;
+       margin-bottom: 0px;
+       margin-top: 1px;
+       min-height: 0px;
+       padding-bottom: 0px;
+       padding-top: 0px;
+       padding-left: 0px;
+       padding-right: 0px;
+   }
+
+   .box_containing_button, .row_box: from the Python app, never used here.
+
+   .box_containing_button {
+       min-height: 26px;
+   }
+   .row_box {
+       margin-bottom: 6px;
+       margin-top: 6px;
+   }
+
+   Retired on 2026-12-24 when lists, cards and expanders moved to libadwaita's own styles (see
+   "Lists and cards" above). Nothing uses these rules any more.
+
+   @define-color zenf_row_bg: the overlay used as the background of every row and card:
+   @define-color zenf_row_bg alpha(@theme_selected_fg_color, 0.1);
+
+   the hand-made list: shadow, corners, a 1px margin as the separator, a fixed overlay background:
+      .info-list {
+          box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.03), 0px 1px 3px 1px rgba(0,0,0,0.07), 0px 2px 6px 2px rgba(0,0,0,0.03);
+          border-radius: 12px;
+          padding: 0px;
+      }
+      .info-list > row {
+          margin-bottom: 1px;
+      }
+      .info-list > row:first-child {
+          border-top-left-radius: 12px;
+          border-top-right-radius: 12px;
+      }
+      .info-list > row:last-child {
+          margin-bottom: 0px;
+          border-bottom-left-radius: 12px;
+          border-bottom-right-radius: 12px;
+      }
+      .info-row {
+          background-color: @zenf_row_bg;
+          min-height: 36px;
+          padding: 2px;
+      }
+
+   .expander row.header: the header background, top corners and zero padding
+   .expander row.header {
+       background-color: @zenf_row_bg;
+       border-top-left-radius: 12px;
+       border-top-right-radius: 12px;
+       border-bottom-width: 0px;
+       border-top-width: 0px;
+       border-color: @headerbar_shade_color;
+       margin-bottom: 0px;
+       padding-bottom: 0px;
+       padding-top: 0px;
+   }
+
+   the expander overrides: header background and corners, list resets, and the 1px margin above each nested row:
+      .expander list  {
+          border-bottom-width: 0px;
+          border-image-width: 0px;
+          border-top-width: 0px;
+          margin-bottom: 0px;
+          margin-top: 0px;
+          padding-bottom: 0px;
+          padding-top: 0px;
+          padding-left: 0px;
+          padding-right: 0px;
+          min-height: 0px;
+      }
+      .expander .info-row {
+          min-height: 0px;
+          padding: 0px;
+          margin-top: 1px;
+      }
+
+   .settings-group row: the overlay background on the libadwaita rows:
+      .settings-group row {
+          background-color: @zenf_row_bg;
+      }
+
+   .feature-card: the overlay background and corners, now from the .card class:
+   background-color: @zenf_row_bg;
+   border-radius: 12px;
+
+   .boxed-list: a patch for the sidebar rule that matched every list (fixed in the sidebar rule itself):
+      .boxed-list {
+          border-bottom-left-radius: 12px;
+          border-bottom-right-radius: 12px;
+          padding-bottom: 0px;
+          padding-left: 0px;
+          padding-right: 0px;
+          padding-top: 0px;
+      }
+
+   Title weights, retired when the Settings pane was matched to GNOME Settings. Our rules had a higher
+   priority than libadwaita's (`row > box.header > box.title > .title { font-weight: inherit }`), so they
+   made every row title in the content pane medium weight. GNOME Settings sets no title weight at all.
+   `.title` is also the class of the header bar title, which libadwaita makes bold, as Settings has it.
+      navigation-split-view widget.content-pane label.title {
+          font-weight: 500;
+      }
+      .expander row.header label.title {
+          font-weight: 400;
+      }
+
+   Retired on 2026-12-24 when the sidebar moved to libadwaita's navigation-sidebar class (as GNOME
+   Settings) and the info rows to the dim-label and caption classes. Nothing uses these rules any more.
+   The sidebar overrides, which also fought libadwaita's own sidebar colours:
+      navigation-split-view widget.sidebar-pane navigation-view-page {
+         border-right-width: 5px;
+      }
+      navigation-split-view widget.sidebar-pane toolbarview list.sidebar-list {
+         background-color: @sidebar_bg_color;
+         border-right-width: 1px;
+         padding-bottom: 0px;
+         padding-top: 0px;
+      }
+      navigation-split-view widget.sidebar-pane list {
+         padding-bottom: 6px;
+         padding-top: 6px;
+      }
+      navigation-split-view widget.sidebar-pane navigation-view-page:backdrop {
+         background-color: @sidebar_backdrop_color;
+         border-right-width: 1px;
+      }
+      navigation-split-view widget.sidebar-pane toolbarview list.sidebar-list:backdrop {
+         background-color: @sidebar_backdrop_color;
+         border-right-width: 1px;
+         padding-bottom: 0px;
+         padding-top: 0px;
+      }
+      navigation-split-view navigation-view-page toolbarview list.sidebar-list {
+         background-color: @window_bg_color;
+         border-right-width: 1px;
+         padding-bottom: 6px;
+         padding-top: 6px;
+      }
+      .action-row-rounded box box {
+         margin-top: 2px;
+         margin-bottom: 2px;
+      }
+      .action-row-rounded {
+         border-top-left-radius: 6px;
+         border-top-right-radius: 6px;
+         border-bottom-left-radius: 6px;
+         border-bottom-right-radius: 6px;
+         min-height: 36px;
+         font-weight: 400;
+         line-height: 36px;
+         padding-bottom: 0px;
+         padding-top: 0px;
+         margin-bottom: 2px;
+         margin-top: 2px;
+      }
+      .action-row-rounded box {
+         min-height: 36px;
+         line-height: 36px;
+         padding-bottom: 0px;
+         padding-top: 0px;
+      }
+      .action-row-rounded:selected {
+         background-color: alpha(currentColor, 0.1);
+         outline-color: alpha(@accent_bg_color, 0.3);
+         outline-width: 1px;
+         outline-offset: -1px;
+         min-height: 36px;
+         font-weight: 400;
+         line-height: 36px;
+      }
+
+   .info-value: the dimmed value on the right of an info row (now the title is dimmed and the value is plain):
+      .info-value {
+         font-weight: 400;
+         opacity: 0.55;
+         line-height: 1.3;
+      }
+
+*/

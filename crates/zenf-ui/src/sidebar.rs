@@ -76,38 +76,49 @@ impl Sidebar {
             .build();
         header.pack_end(&show_button);
 
+        // The same list as the GNOME Settings sidebar (shell/cc-panel-list.blp): a ListBox with
+        // libadwaita's navigation-sidebar class, which draws the background, rows and selection
         let list = gtk::ListBox::builder()
-            .vexpand(false)
-            .margin_top(12)
-            .margin_start(6)
-            .margin_end(6)
+            .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
             .build();
+        // The separator between the two groups is the header of the first row of the second
+        let separator_index = i32::try_from(top_items.len()).unwrap_or(i32::MAX);
+        list.set_header_func(move |row, _| {
+            if row.index() != separator_index {
+                row.set_header(None::<&gtk::Widget>);
+            } else if row.header().is_none() {
+                row.set_header(Some(&gtk::Separator::new(gtk::Orientation::Horizontal)));
+            }
+        });
+        let mut panes = Vec::new();
+        for item in top_items.into_iter().chain(bottom_items) {
+            list.append(&row(item.title, item.icon));
+            panes.push(item.pane);
+        }
         list.connect_row_activated(glib::clone!(
             #[weak]
             split_view,
-            move |_, _| split_view.set_show_content(true)
+            #[strong]
+            content,
+            move |_, row| {
+                let pane = usize::try_from(row.index())
+                    .ok()
+                    .and_then(|index| panes.get(index));
+                if let Some(pane) = pane {
+                    content.show(pane.as_ref());
+                }
+                split_view.set_show_content(true);
+            }
         ));
 
-        add_rows(&list, top_items, content);
-
-        let separator = gtk::Separator::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .margin_start(2)
-            .margin_end(2)
+        let scrolled_window = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&list)
             .build();
-        list.append(&separator);
-        // The list wraps the separator in a row, which must not be selectable
-        if let Some(row) = separator.parent().and_downcast::<gtk::ListBoxRow>() {
-            row.set_selectable(false);
-            row.set_activatable(false);
-        }
-
-        add_rows(&list, bottom_items, content);
-
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&list));
+        toolbar.set_content(Some(&scrolled_window));
 
         let page = adw::NavigationPage::builder()
             .title("Zen Focus")
@@ -120,25 +131,27 @@ impl Sidebar {
     }
 }
 
-fn add_rows(list: &gtk::ListBox, items: Vec<ListItem>, content: &Rc<Content>) {
-    for item in items {
-        let row = adw::ActionRow::builder()
-            .activatable(true)
-            .title(item.title)
-            .margin_bottom(0)
-            .margin_top(0)
-            .css_classes(["action-row-rounded"])
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(item.icon));
-        row.set_focus_on_click(true);
-        row.set_can_focus(true);
-
-        let pane = item.pane;
-        row.connect_activated(glib::clone!(
-            #[strong]
-            content,
-            move |_| content.show(pane.as_ref())
-        ));
-        list.append(&row);
-    }
+/// A row like those of the GNOME Settings sidebar: the icon, then the name
+fn row(title: &str, icon: &str) -> gtk::ListBoxRow {
+    let grid = gtk::Grid::builder()
+        .hexpand(true)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(6)
+        .margin_end(6)
+        .column_spacing(12)
+        .build();
+    grid.attach(&gtk::Image::from_icon_name(icon), 0, 0, 1, 1);
+    grid.attach(
+        &gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .hexpand(true)
+            .build(),
+        1,
+        0,
+        1,
+        1,
+    );
+    gtk::ListBoxRow::builder().child(&grid).build()
 }

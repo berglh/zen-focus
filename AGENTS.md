@@ -60,12 +60,55 @@ make uninstall-dev
 - Footer Start button is inert (Reset resets the temperature statistics); `--background` and start on login are not built.
 
 Module map (`crates/zenf-ui/src`): `application.rs` (startup, assets, actions, monitor, tray, close handling),
-`window.rs` (geometry bindings, colour scheme action), `config.rs` (GSettings), `sidebar.rs`, `content.rs`,
-`panes/*` (one per pane, `Pane` trait; `temperature.rs` is the first with live data), `sensor_table.rs` (reusable
-table widget: `SensorRow` GObject + `ColumnView`, cells bound with `GtkExpression`), `constructors/list_box.rs`
-(row helpers), `tray.rs` (ksni). Core (`crates/zenf-core/src`): `stats.rs`, `hwmon.rs` (discovery, parsing, test
-fake tree), `monitor.rs` (reader thread per device, snapshot, reset, interval). `zenf` prints a temperature snapshot.
-Resources are bundled with GResource (`resources/zenf.gresource.xml`); the schema is in `data/schemas`.
+`window.rs` (geometry bindings, colour scheme action), `config.rs` (GSettings and the typed key constants),
+`sidebar.rs`, `content.rs`, `panes/*` (one per pane, `Pane` trait: temperature, power, processor, settings, about),
+`sensor_table.rs` (the live table: `SensorRow` GObject + `ColumnView`, cells bound with `GtkExpression`, colour
+bands applied only when a value changes band), `constructors/list_box.rs` (the reusable info list, see below),
+`tray.rs` (ksni). Core (`crates/zenf-core/src`): `stats.rs`, `hwmon.rs` (discovery, parsing, test fake tree),
+`monitor.rs` (reader thread per device, snapshot, reset, interval), `cpuinfo/` (`mod.rs` parsing and reading,
+`cache.rs`, `architecture.rs` the AMD codename table, `features.rs` the flag catalogue), `thermal.rs` (colour
+bands), `smu.rs` (values read from the `ryzen_smu` PM table), `testutil.rs` (`TempDir` for tests). `zenf` prints a
+temperature snapshot. Resources are bundled with GResource (`resources/zenf.gresource.xml`); the schema is in
+`data/schemas`.
+
+**Conventions (decided 2026-12-24):**
+- **GSettings keys are constants, never string literals.** Use `settings_key::*` and `window_key::*` from
+  `config.rs`. GSettings aborts the process on a key that is not in the schema, so a typo is a crash at runtime. When
+  you add a key to the schema, add its constant too; the test in `config.rs` checks every constant against the schema.
+- **Lists of rows use `constructors/list_box.rs`** (`InfoRow`, `info_group`, `info_list`, `info_expander`), not hand-built
+  `ListBox` code. The list is a libadwaita `boxed-list`; the box around the feature chips is a libadwaita `.card`.
+- **Colours, separators, corners and shadows come from libadwaita, not from our CSS** (decided 2026-12-24, after the
+  Python-era design failed in one style or the other: a fixed overlay colour and a 1px margin as the separator were
+  invisible in the light style and doubled up with libadwaita's own separator in the dark style). Do not set row
+  backgrounds, borders, radii or separators; use `.boxed-list`, `.card` and the variables (`--card-bg-color`,
+  `--card-shade-color`, `--sidebar-bg-color`, ...). Avoid the GTK3 compatibility colours (`@theme_selected_fg_color`,
+  `@theme_fg_color`, `@headerbar_bg_color` as a stand-in for the sidebar): use the named colour that says what it is
+  (`@sidebar_bg_color`, `@accent_bg_color`) or `currentColor`. Check every visual change in both the light and dark style.
+  Our own classes add only small tints and sizes (`.feature-chip`, `.feature-card`, `.temp-*`); new classes are
+  kebab-case. Text styles come from libadwaita classes (`dim-label`, `caption`, `heading`), not from our CSS. **Scope selectors to our own classes.** A structural selector like `toolbarview list` matches every list in
+  every page, which once gave all content lists the window background and extra padding.
+- **Follow GNOME Settings** (`gnome-control-center`) for how things look and are built. It is plain libadwaita: its
+  `shell/style.css` has no rules for row titles, groups or lists, and the Ubuntu delta
+  (`debian/patches/series` on the `ubuntu/latest` branch of `salsa.debian.org/gnome-team/gnome-control-center`) has no
+  styling patches. Sources: `gitlab.gnome.org/GNOME/gnome-control-center`, `panels/system/about/cc-about-page.blp` (the
+  About page: `Adw.PreferencesPage`, groups, `Adw.ActionRow` with the `property` style class) and `shell/cc-panel-list.blp`
+  (the sidebar: a `ListBox` with the `navigation-sidebar` class). Our CSS is read at a higher priority than libadwaita's, so
+  any rule of ours on a libadwaita widget overrides it whatever the specificity; do not restyle libadwaita widgets.
+- **CSS syntax follows GNOME Settings' `shell/style.css`, so a review can compare them side by side:** two-space indent,
+  one declaration per line, CSS variables (`var(--accent-bg-color)`, `var(--blue-2)`) and
+  `color-mix(in srgb, <colour> N%, transparent)`, not the GTK3 `@names` and `alpha()`. Variables are listed at
+  gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html.
+- **The sidebar is libadwaita's `navigation-sidebar` list**, built like `shell/cc-panel-list.blp` and `cc-panel-list.c` in
+  GNOME Settings (an icon and a label in a grid, the separator as a row header). We add only the accent outline on the
+  selected row. For a couple of facts (About: Version, Author) use native `adw::ActionRow` with the `property` class, as System > About does.
+  For dense screens (Processor Info) and rows with buttons use `list_box.rs` (`InfoRow`): the same style but on one line,
+  to keep the pane short: dimmed small title on the left (`dim-label`, `caption`), plain value on the right.
+- **Setting descriptions are one concise sentence with no full stop.** The detail goes in the README's Settings table
+  (and a help page later). **Sub-pages** (a list of choices, like Appearance) are pushed onto the `adw::NavigationView` in
+  `content.rs`, built like GNOME Settings' Alert Sound page (`cc-alert-chooser-page.blp`): header bar, a group of
+  `AdwActionRow`s each with a radio `CheckButton` prefix.
+- **Unused CSS goes to the "Unused, kept for review" comment at the bottom** of `application.css`, not deleted.
+- **Tests that need files use `testutil::TempDir`** (core crate), with a unique name per test.
 
 **Temperature slice and interval split (2026-12-23/24):** built and running, confirmed by the maintainer. The temperature table shows Tctl, Tccd1 and Tccd2 on the 5950X. The sampling interval (`interval`) and the display refresh interval (`refresh-interval`) are separate settings, each with its own Settings row. Profile numbers are in `docs/PLAN.md` §10. Not confirmed yet: the Settings row background change (`.settings-group row` in `application.css`), and the latest `make check` / `make test` after these edits. A `.new` file was created by mistake twice earlier; always use `edit` on existing files.
 

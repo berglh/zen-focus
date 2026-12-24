@@ -2,7 +2,7 @@ use adw::prelude::*;
 use zenf_core::cpuinfo::{self, CpuInfo, FEATURE_GROUPS, FeatureGroup};
 
 use super::Pane;
-use crate::constructors::list_box as lb;
+use crate::constructors::list_box::{self as lb, InfoRow};
 
 /// The Processor Info content pane: identity, topology, caches, frequencies and the
 /// instruction set flags. The data is static, so it is read once at startup.
@@ -29,14 +29,14 @@ impl Processor {
         }
 
         let page = adw::PreferencesPage::new();
-        page.add(&list_group("Processor", &identity_rows(&info)));
-        page.add(&list_group("Topology", &topology_rows(&info)));
+        page.add(&lb::info_group("Processor", &identity_rows(&info)));
+        page.add(&lb::info_group("Topology", &topology_rows(&info)));
         let frequency = frequency_rows(&info);
         if !frequency.is_empty() {
-            page.add(&list_group("Frequency", &frequency));
+            page.add(&lb::info_group("Frequency", &frequency));
         }
         if !info.caches.is_empty() {
-            page.add(&list_group("Caches", &cache_rows(&info)));
+            page.add(&lb::info_group("Caches", &cache_rows(&info)));
         }
         for features in FEATURE_GROUPS {
             page.add(&feature_group(&info, features));
@@ -54,96 +54,42 @@ impl Processor {
     }
 }
 
-/// A title and a value for one row. A value may contain a line break.
-type Row = (String, String);
-
-fn row(title: &str, value: impl Into<String>) -> Row {
-    (title.to_owned(), value.into())
-}
-
-/// A group of rows styled like the Version and Author rows of the About pane
-fn list_group(title: &str, rows: &[Row]) -> adw::PreferencesGroup {
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .build();
-    list.add_css_class("box_shadow");
-    let last = rows.len().saturating_sub(1);
-    for (index, (title, value)) in rows.iter().enumerate() {
-        // The top row has its own separator; the rows after it need one too, except the last
-        let mut css = vec!["box-list"];
-        if index == 0 {
-            css.push("box-list-top");
-        }
-        if index == last {
-            css.push("box-list-bottom");
-        }
-        if index != 0 && index != last {
-            css.push("box-list-separator");
-        }
-        let list_row = lb::row(
-            title,
-            lb::RowOpts {
-                css: &css,
-                ..Default::default()
-            },
-        );
-        lb::add_to_row(&list_row, &value_label(value));
-        list.append(&list_row);
-    }
-    let group = adw::PreferencesGroup::builder().title(title).build();
-    group.add(&list);
-    group
-}
-
-/// The dimmed value on the right of a row. It never wraps; a line break in the text
-/// starts a second line, right aligned.
-fn value_label(text: &str) -> gtk::Label {
-    gtk::Label::builder()
-        .label(text)
-        .selectable(true)
-        .justify(gtk::Justification::Right)
-        .xalign(1.0)
-        .valign(gtk::Align::Center)
-        .css_classes(["box-list-value", "info-value"])
-        .build()
-}
-
-fn identity_rows(info: &CpuInfo) -> Vec<Row> {
+fn identity_rows(info: &CpuInfo) -> Vec<InfoRow> {
     let number = |value: Option<u32>| value.map_or_else(|| "Unknown".to_owned(), |v| v.to_string());
     let mut rows = vec![
-        row("Vendor", info.vendor_name()),
-        row("Name", &info.model_name),
+        InfoRow::new("Vendor").value(info.vendor_name()),
+        InfoRow::new("Name").value(info.model_name.as_str()),
     ];
     if let Some(architecture) = info.architecture() {
-        rows.push(row("Microarchitecture", architecture.microarchitecture));
-        rows.push(row("Codename", architecture.codename));
+        rows.push(InfoRow::new("Microarchitecture").value(architecture.microarchitecture));
+        rows.push(InfoRow::new("Codename").value(architecture.codename));
     }
-    rows.push(row("Family", number(info.family)));
-    rows.push(row("Model", number(info.model)));
-    rows.push(row("Stepping", number(info.stepping)));
+    rows.push(InfoRow::new("Family").value(number(info.family)));
+    rows.push(InfoRow::new("Model").value(number(info.model)));
+    rows.push(InfoRow::new("Stepping").value(number(info.stepping)));
     if let Some(microcode) = &info.microcode {
-        rows.push(row("Microcode", microcode));
+        rows.push(InfoRow::new("Microcode").value(microcode.as_str()));
     }
     if let Some(sizes) = &info.address_sizes {
-        rows.push(row("Address sizes", sizes));
+        rows.push(InfoRow::new("Address sizes").value(sizes.as_str()));
     }
     rows
 }
 
-fn topology_rows(info: &CpuInfo) -> Vec<Row> {
+fn topology_rows(info: &CpuInfo) -> Vec<InfoRow> {
     let mut rows = vec![
-        row("Sockets", info.sockets.to_string()),
-        row("Physical cores", info.physical_cores.to_string()),
-        row("Logical processors", info.logical_cpus.to_string()),
+        InfoRow::new("Sockets").value(info.sockets.to_string()),
+        InfoRow::new("Physical cores").value(info.physical_cores.to_string()),
+        InfoRow::new("Logical processors").value(info.logical_cpus.to_string()),
     ];
     if let Some(threads) = info.threads_per_core() {
-        rows.push(row("Threads per core", threads.to_string()));
+        rows.push(InfoRow::new("Threads per core").value(threads.to_string()));
     }
     rows
 }
 
 /// The capacity on the first line and the associativity and line size on the second
-fn cache_rows(info: &CpuInfo) -> Vec<Row> {
+fn cache_rows(info: &CpuInfo) -> Vec<InfoRow> {
     info.caches
         .iter()
         .map(|cache| {
@@ -151,27 +97,27 @@ fn cache_rows(info: &CpuInfo) -> Vec<Row> {
                 Some(geometry) => format!("{}\n{geometry}", cache.capacity()),
                 None => cache.capacity(),
             };
-            row(&cache.title(), value)
+            InfoRow::new(cache.title()).value(value)
         })
         .collect()
 }
 
-fn frequency_rows(info: &CpuInfo) -> Vec<Row> {
+fn frequency_rows(info: &CpuInfo) -> Vec<InfoRow> {
     let mut rows = Vec::new();
     if let Some(mhz) = info.max_mhz {
-        rows.push(row("Maximum frequency", cpuinfo::format_mhz(mhz)));
+        rows.push(InfoRow::new("Maximum frequency").value(cpuinfo::format_mhz(mhz)));
     }
     if let Some(mhz) = info.min_mhz {
-        rows.push(row("Minimum frequency", cpuinfo::format_mhz(mhz)));
+        rows.push(InfoRow::new("Minimum frequency").value(cpuinfo::format_mhz(mhz)));
     }
     if let Some(boost) = info.boost {
-        rows.push(row("Boost", if boost { "Enabled" } else { "Disabled" }));
+        rows.push(InfoRow::new("Boost").value(if boost { "Enabled" } else { "Disabled" }));
     }
     if let Some(driver) = &info.scaling_driver {
-        rows.push(row("Scaling driver", driver));
+        rows.push(InfoRow::new("Scaling driver").value(driver.as_str()));
     }
     if let Some(governor) = &info.scaling_governor {
-        rows.push(row("Governor", governor));
+        rows.push(InfoRow::new("Governor").value(governor.as_str()));
     }
     rows
 }
@@ -248,7 +194,9 @@ fn chip(flag: &str, present: bool, tooltip: Option<&str>) -> gtk::Label {
 
 /// Wraps the chips in a rounded box with the shared row background
 fn card(flow: &gtk::FlowBox) -> gtk::Box {
-    let card = gtk::Box::builder().css_classes(["feature-card"]).build();
+    let card = gtk::Box::builder()
+        .css_classes(["card", "feature-card"])
+        .build();
     card.append(flow);
     card
 }

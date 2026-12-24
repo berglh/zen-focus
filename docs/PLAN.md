@@ -23,7 +23,7 @@ Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked
 - Docker build on `ubuntu:26.04` with the host user mapped, so `target/` is user-owned; the binaries run on the host (Ubuntu 26.10, Wayland). `make build`, `make run`, `make install-dev`.
 - Cargo workspace with `zenf-core`, `zenf-cli` (`zenf`) and `zenf-ui`.
 - UI shell replica of the Python app: sidebar and navigation split view, 540px collapse breakpoint, five panes, Settings bound to GSettings, About page with the theme-coloured logo and donate popover. The CSS, icons and schema are copied verbatim from the Python app and bundled with GResource.
-- Window size and state persist. Colour scheme is a Follow System / Light / Dark choice stored in GSettings.
+- Window size and state persist. Colour scheme is a Follow System / Light / Dark choice stored in GSettings, chosen on a sub-page of Settings.
 - Run in background (default on): single instance, close hides the window, tray icon (StatusNotifierItem via `ksni`), tray menu with Open Zen Focus and Quit, double-click and middle-click open the window, Ctrl+Q quits. If no tray host exists, closing quits.
 - App icon and `.desktop` file (launcher and Activities), plus the symbolic tray icon. Confirmed working: double-click opens the app, the launcher icon shows, the tray icon is present.
 - Memory profile against the Python prototype: Rust uses about a third less PSS and 40% less private memory with the default renderer (§10).
@@ -135,6 +135,9 @@ Granite Ridge's layout is unknown. We capture idle/load dumps on the 9600X and d
 
 ### 4.1 Workspace layout (single Cargo workspace)
 
+*Code structure, 2026-12-24:* `zenf-core` modules are `hwmon`, `monitor`, `stats`, `thermal` (colour bands), `smu` (PM table values), `cpuinfo/` (parsing, caches, the AMD codename table and the feature catalogue as separate files) and a test-only `testutil`. In `zenf-ui`, reusable rows live in `constructors/list_box.rs`, GSettings keys are typed constants in `config.rs`, and lists, cards and expanders use libadwaita's own styles (`.boxed-list`, `.card`, the `--card-*` variables) so they match the GNOME Settings app in both styles. The Python-era CSS (a fixed overlay row colour and a 1px margin as the row separator) was retired on 2026-12-24 and kept as a comment at the bottom of `application.css`. See `AGENTS.md` for the conventions.
+
+
 ```
 zen-focus/
 ├── Cargo.toml                  # workspace
@@ -233,7 +236,7 @@ Per sensor: `current`, `min`, `max`, `mean` (Welford: `mean += (x - mean) / n`, 
 ### 5.4 Settings
 Update interval, start on login, run in background on close (default **on**), enable history on startup (default **off**), history length, export format (`csv` / `parquet` / `json`), theme.
 
-Implemented so far: update interval and run in background (Settings pane), window size/state and `color-scheme` (window menu). The schema also has `start-on-startup` and `save-format` keys carried over from the Python app, not yet used.
+Implemented so far: update interval and run in background (Settings pane), window size/state and `color-scheme` (Settings > Appearance). The schema also has `start-on-startup` and `save-format` keys carried over from the Python app, not yet used.
 
 ### 5.5 CLI (for the 9600X)
 `zenf` has no GTK dependency.

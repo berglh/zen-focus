@@ -1,4 +1,5 @@
 mod about;
+mod appearance;
 mod power;
 mod processor;
 mod settings;
