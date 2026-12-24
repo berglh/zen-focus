@@ -40,6 +40,8 @@ pub struct Sensor {
     pub label: String,
     pub kind: Kind,
     pub input: PathBuf,
+    /// The critical limit from the chip's `tempN_crit` file, when it has one
+    pub limit: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -96,10 +98,14 @@ fn read_chip(dir: &Path) -> Option<Chip> {
             let label = fs::read_to_string(dir.join(format!("{}{number}_label", kind.prefix())))
                 .map(|label| label.trim().to_owned())
                 .unwrap_or_else(|_| format!("{}{number}", kind.prefix()));
+            let limit = fs::read(dir.join(format!("{}{number}_crit", kind.prefix())))
+                .ok()
+                .and_then(|bytes| parse_reading(&bytes, kind));
             Sensor {
                 label,
                 kind,
                 input: dir.join(file_name),
+                limit,
             }
         })
         .collect();
@@ -170,6 +176,24 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::FakeRoot;
     use super::*;
+
+    #[test]
+    fn reads_the_critical_limit_when_present() {
+        let root = FakeRoot::new("crit");
+        root.add_chip(
+            "hwmon0",
+            "nvme",
+            &[
+                ("temp1", Some("Composite"), "40000"),
+                ("temp2", None, "30000"),
+            ],
+        );
+        std::fs::write(root.path().join("hwmon0/temp1_crit"), "84800\n").unwrap();
+
+        let chips = discover(root.path());
+        assert_eq!(chips[0].sensors[0].limit, Some(84.8));
+        assert_eq!(chips[0].sensors[1].limit, None);
+    }
 
     #[test]
     fn parses_millidegrees() {

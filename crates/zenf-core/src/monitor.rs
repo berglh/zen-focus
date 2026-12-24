@@ -60,6 +60,8 @@ pub struct DeviceInfo {
 pub struct SensorInfo {
     pub label: String,
     pub unit: &'static str,
+    /// The chip's own critical limit, when it reports one
+    pub limit: Option<f64>,
 }
 
 struct Device {
@@ -145,6 +147,7 @@ impl Monitor {
                     .map(|sensor| SensorInfo {
                         label: sensor.label.clone(),
                         unit: sensor.kind.unit(),
+                        limit: sensor.limit,
                     })
                     .collect(),
             })

@@ -360,3 +360,30 @@ columnview.sensor-table row cell {
     background-color: alpha(@theme_fg_color, 0.06);
     opacity: 0.5;
 }
+
+/* ### Temperature colours ###
+   Palette colours from libadwaita (https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html).
+   A palette colour is too light for text on a light window, so the second declaration turns it
+   into the "standalone" colour the way libadwaita does for accent colours: darker in the light
+   style and lighter in the dark style. The first declaration is the fallback if that is not
+   supported. Critical values are also bold, so they do not rely on colour alone. */
+.temp-cool {
+    color: var(--blue-2);
+    color: oklab(from var(--blue-2) var(--standalone-color-oklab));
+}
+
+.temp-warm {
+    color: var(--yellow-3);
+    color: oklab(from var(--yellow-3) var(--standalone-color-oklab));
+}
+
+.temp-hot {
+    color: var(--orange-3);
+    color: oklab(from var(--orange-3) var(--standalone-color-oklab));
+}
+
+.temp-critical {
+    color: var(--red-3);
+    color: oklab(from var(--red-3) var(--standalone-color-oklab));
+    font-weight: 500;
+}

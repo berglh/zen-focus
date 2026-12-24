@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use zenf_core::monitor::Monitor;
+use zenf_core::monitor::{Group, Monitor};
+use zenf_core::thermal;
 
 use super::Pane;
 use crate::config::Config;
-use crate::sensor_table::SensorTable;
+use crate::sensor_table::{Colouring, SensorTable};
 
 /// The Temperatures content pane: one table for each monitored device
 pub struct Temperature {
@@ -26,9 +27,12 @@ impl Temperature {
         }
 
         let page = adw::PreferencesPage::new();
+        // The CPU's thermal limit, from the SMU. It is read once: it does not change.
+        let cpu_limit = thermal::cpu_thermal_limit();
         let mut tables = Vec::new();
         for (index, device) in devices.iter().enumerate() {
-            let table = SensorTable::new(&device.sensors);
+            let is_cpu = device.group == Group::Cpu;
+            let table = SensorTable::new(&device.sensors, if is_cpu { cpu_limit } else { None });
 
             let expander = adw::ExpanderRow::builder()
                 .title(device.group.title())
@@ -42,7 +46,7 @@ impl Temperature {
             group.add(&expander);
             page.add(&group);
 
-            tables.push((index, table));
+            tables.push((index, table, is_cpu));
         }
 
         let scrolled_window = gtk::ScrolledWindow::builder()
@@ -76,6 +80,17 @@ impl Temperature {
                 move |_, _| refresher.restart_if_running()
             ),
         );
+        // Show a change of the colour settings straight away, not at the next refresh
+        for key in ["colour-temperatures", "cool-below", "thermal-limit"] {
+            config.settings.connect_changed(
+                Some(key),
+                glib::clone!(
+                    #[strong]
+                    refresher,
+                    move |_, _| refresher.refresh_if_running()
+                ),
+            );
+        }
 
         Self { scrolled_window }
     }
@@ -84,15 +99,23 @@ impl Temperature {
 /// Refreshes the tables from the monitor on a timer
 struct Refresher {
     monitor: Arc<Monitor>,
-    tables: Vec<(usize, SensorTable)>,
+    /// The device number, its table and whether it is the CPU (which uses the CPU limit setting)
+    tables: Vec<(usize, SensorTable, bool)>,
     settings: gio::Settings,
     source: RefCell<Option<glib::SourceId>>,
 }
 
 impl Refresher {
     fn refresh(&self) {
-        for (device, table) in &self.tables {
-            table.update(&self.monitor.snapshot(*device));
+        let enabled = self.settings.boolean("colour-temperatures");
+        let cool_below = self.settings.double("cool-below");
+        let limit = self.settings.double("thermal-limit");
+        for (device, table, is_cpu) in &self.tables {
+            let colouring = enabled.then_some(Colouring {
+                cool_below,
+                limit_override: (*is_cpu && limit > 0.0).then_some(limit),
+            });
+            table.update(&self.monitor.snapshot(*device), colouring);
         }
     }
 
@@ -112,6 +135,12 @@ impl Refresher {
     fn stop(&self) {
         if let Some(source) = self.source.borrow_mut().take() {
             source.remove();
+        }
+    }
+
+    fn refresh_if_running(&self) {
+        if self.source.borrow().is_some() {
+            self.refresh();
         }
     }
 
