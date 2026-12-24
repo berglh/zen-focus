@@ -1,4 +1,5 @@
 use adw::prelude::*;
+use gtk::gio;
 use zenf_core::VERSION;
 
 use super::Pane;
@@ -8,8 +9,6 @@ use crate::constructors::list_box as lb;
 struct Link {
     label: &'static str,
     uri: &'static str,
-    rmargin: i32,
-    css: &'static [&'static str],
 }
 
 struct Package {
@@ -27,8 +26,6 @@ const PACKAGES: &[Package] = &[
         links: &[Link {
             label: "github",
             uri: "https://github.com/amkillam/ryzen_smu",
-            rmargin: 0,
-            css: &["grey_button", "rounded"],
         }],
     },
     Package {
@@ -39,14 +36,10 @@ const PACKAGES: &[Package] = &[
             Link {
                 label: "docs",
                 uri: "https://gtk-rs.org/gtk4-rs/stable/latest/docs/gtk4/",
-                rmargin: 9,
-                css: &["black_button", "rounded"],
             },
             Link {
                 label: "github",
                 uri: "https://github.com/gtk-rs/gtk4-rs",
-                rmargin: 0,
-                css: &["grey_button", "rounded"],
             },
         ],
     },
@@ -58,20 +51,16 @@ const PACKAGES: &[Package] = &[
             Link {
                 label: "docs",
                 uri: "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/index.html",
-                rmargin: 9,
-                css: &["black_button", "rounded"],
             },
             Link {
                 label: "gitlab",
                 uri: "https://gitlab.gnome.org/GNOME/libadwaita",
-                rmargin: 0,
-                css: &["orange_button", "rounded"],
             },
         ],
     },
 ];
 
-const DONATE_TOOLTIP: &str = "If this tool is useful to you and only if you are able, support my time and effort with a one-off or recurring donation.";
+const SOURCE_URI: &str = "https://github.com/berglh/zen-focus";
 const PAYPAL_URI: &str =
     "https://www.paypal.com/donate/?business=36N4G4LD3TBYC&no_recurring=0&currency_code=AUD";
 
@@ -86,7 +75,7 @@ impl About {
         preferences_page.add(&logo_group());
         preferences_page.add(&package_group());
         preferences_page.add(&libraries_group());
-        preferences_page.add(&source_donate_group());
+        preferences_page.add(&links_group());
 
         let scrolled_window = gtk::ScrolledWindow::builder()
             .vexpand(true)
@@ -160,12 +149,13 @@ fn libraries_group() -> adw::PreferencesGroup {
                 .description(package.desc)
                 .tooltip(package.tooltip);
             for link in package.links {
-                row = row.extra(&lb::link_button(
-                    link.label,
-                    link.uri,
-                    link.rmargin,
-                    link.css,
-                ));
+                row = row.extra(
+                    &gtk::LinkButton::builder()
+                        .label(link.label)
+                        .uri(link.uri)
+                        .valign(gtk::Align::Center)
+                        .build(),
+                );
             }
             row
         })
@@ -175,76 +165,42 @@ fn libraries_group() -> adw::PreferencesGroup {
     group
 }
 
-/// Source and donate buttons
-fn source_donate_group() -> adw::PreferencesGroup {
-    let source_button = lb::link_button(
-        "source",
-        "https://github.com/berglh/zen-focus",
-        9,
-        &["black_button", "rounded"],
-    );
-    source_button.set_size_request(0, 36);
-
-    let donate_button = adw::SplitButton::builder()
-        .label("donate")
-        .tooltip_text(DONATE_TOOLTIP)
+/// Source code and donation, like the "Support GNOME" row of GNOME Settings > System > About
+fn links_group() -> adw::PreferencesGroup {
+    let source_row = adw::ActionRow::builder()
+        .title("Source Code")
+        .activatable(true)
         .build();
-    if let Some(button) = donate_button.first_child() {
-        button.set_css_classes(&["green_button", "rounded"]);
-    }
-    if let Some(arrow) = donate_button
-        .last_child()
-        .and_then(|menu| menu.first_child())
-    {
-        arrow.add_css_class("green_arrow");
-    }
-    donate_button.set_size_request(0, 36);
-    donate_button.set_margin_end(2);
-    donate_button.set_margin_start(0);
+    source_row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+    source_row.connect_activated(|row| open_uri(row, SOURCE_URI));
 
-    let donate_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    donate_box.append(&lb::link_button(
-        "paypal",
-        PAYPAL_URI,
-        0,
-        &["yellow_button", "rounded"],
-    ));
-    let wallets = [
-        (
-            "ada",
-            "addr1vxjm5ustzpq3yxlm90svlkeyy2m2fzwgt6uaukxrmtsmddcssuu0h",
-            "blue_button",
-        ),
-        ("btc", "17gSiYARXvSfs2HB4FsQU66gy8x5JX7sto", "orange_button"),
-        (
-            "eth",
-            "0x002b5d033fa6a9140729859a7c0417df6b608aba",
-            "purple_button",
-        ),
-    ];
-    for (label, address, css) in wallets {
-        donate_box.append(&lb::clipboard_button(
-            label,
-            address,
-            "Click to copy wallet address",
-            "zenf-copy-symbolic",
-            10,
-            &[css, "rounded"],
-        ));
-    }
-    let donate_popover = gtk::Popover::new();
-    donate_popover.set_child(Some(&donate_box));
-    donate_button.set_popover(Some(&donate_popover));
-
-    let source_donate_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    source_donate_box.set_halign(gtk::Align::Center);
-    source_donate_box.append(&source_button);
-    source_donate_box.append(&donate_button);
+    let donate_button = gtk::Button::builder()
+        .label("PayPal")
+        .valign(gtk::Align::Center)
+        .css_classes(["suggested-action", "accent-blue"])
+        .build();
+    donate_button.connect_clicked(|button| open_uri(button, PAYPAL_URI));
+    // Not italic: the top of the italic f was clipped in the subtitle line
+    let donate_row = adw::ActionRow::builder()
+        .title("Donations")
+        .subtitle("Support the development of <b>zen</b>focus")
+        .build();
+    donate_row.add_suffix(&donate_button);
 
     let group = adw::PreferencesGroup::new();
-    group.set_valign(gtk::Align::Center);
-    group.add(&source_donate_box);
+    group.add(&source_row);
+    group.add(&donate_row);
     group
+}
+
+/// Open a link in the default application
+fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
+    let window = widget.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(uri).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
+        if let Err(error) = result {
+            eprintln!("Could not open the link: {error}");
+        }
+    });
 }
 
 /// The full logo. Its paths use the symbolic foreground and accent colours (see the SVG),

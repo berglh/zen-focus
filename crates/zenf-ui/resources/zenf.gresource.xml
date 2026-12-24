@@ -10,7 +10,6 @@
     <file>icons/scalable/actions/zenf-next-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-power-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-settings-symbolic.svg</file>
-    <file>icons/scalable/categories/zenf-copy-symbolic.svg</file>
     <file>icons/scalable/categories/zenf-temp-symbolic.svg</file>
   </gresource>
 </gresources>

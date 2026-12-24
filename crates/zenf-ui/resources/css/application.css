@@ -50,95 +50,6 @@ navigation-split-view widget.sidebar-pane revealer.top-bar {
  * Do not set backgrounds, borders, corners or separators on rows. A fixed colour or an extra separator
  * is right in one style and wrong in the other. */
 
-/* ### Button Classes ### */
-.orange_button {
-  background-color: color-mix(in srgb, var(--orange-5) 70%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.orange_button:hover {
-  background-color: color-mix(in srgb, var(--orange-5) 90%, transparent);
-}
-.black_button {
-  background-color: color-mix(in srgb, var(--dark-4) 80%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.black_button:hover {
-  background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
-}
-.blue_button {
-  background-color: color-mix(in srgb, var(--blue-5) 70%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.blue_button:hover {
-  background-color: color-mix(in srgb, var(--blue-5) 100%, transparent);
-}
-.grey_button {
-  background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.grey_button:hover {
-  background-color: color-mix(in srgb, var(--dark-4) 40%, transparent);
-}
-.green_button {
-  background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.green_button:hover {
-  background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
-  opacity: 1.0;
-}
-.green_arrow {
-  background-color: color-mix(in srgb, var(--green-5) 90%, transparent);
-}
-.green_arrow:hover {
-  background-color: color-mix(in srgb, var(--green-2) 100%, transparent);
-  opacity: 1.0;
-}
-.purple_button {
-  background-color: color-mix(in srgb, var(--purple-2) 90%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.purple_button:hover {
-  background-color: color-mix(in srgb, var(--purple-3) 90%, transparent);
-  opacity: 1.0;
-}
-.yellow_button {
-  background-color: color-mix(in srgb, var(--yellow-4) 80%, transparent);
-  font-weight: 550;
-  padding-bottom: 0px;
-  padding-left: 8px;
-  padding-right: 8px;
-  padding-top: 0px;
-}
-.yellow_button:hover {
-  background-color: color-mix(in srgb, var(--yellow-4) 100%, transparent);
-  opacity: 1.0;
-}
-
 /* ### Sensor tables ###
    The cells are plain labels in a column view. Tabular numerals keep the digits aligned. */
 columnview.sensor-table {
@@ -180,6 +91,16 @@ columnview.sensor-table row cell {
 .feature-missing {
   background-color: color-mix(in srgb, currentColor 6%, transparent);
   opacity: 0.5;
+}
+
+/* ### Blue accent ###
+   A widget with this class uses libadwaita's blue as its accent instead of the system accent. It is
+   the same approach as the `.blue` class in GNOME Settings (shell/style.css): re-point the two accent
+   variables, and every accent style of the widget (like a suggested-action button) follows, in the light
+   and the dark style. */
+.accent-blue {
+  --accent-bg-color: var(--accent-blue);
+  --accent-color: oklab(from var(--accent-bg-color) var(--standalone-color-oklab));
 }
 
 /* ### Temperature colours ###
@@ -440,4 +361,93 @@ columnview.sensor-table row cell {
          line-height: 1.3;
       }
 
+   Retired on 2026-12-24 when the About buttons moved to plain Adwaita widgets (a LinkButton for links, a
+   suggested-action Button for Donate). These fixed palette colours did not change with the light and dark style:
+      .orange_button {
+         background-color: color-mix(in srgb, var(--orange-5) 70%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .orange_button:hover {
+         background-color: color-mix(in srgb, var(--orange-5) 90%, transparent);
+      }
+      .black_button {
+         background-color: color-mix(in srgb, var(--dark-4) 80%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .black_button:hover {
+         background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
+      }
+      .blue_button {
+         background-color: color-mix(in srgb, var(--blue-5) 70%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .blue_button:hover {
+         background-color: color-mix(in srgb, var(--blue-5) 100%, transparent);
+      }
+      .grey_button {
+         background-color: color-mix(in srgb, var(--dark-4) 60%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .grey_button:hover {
+         background-color: color-mix(in srgb, var(--dark-4) 40%, transparent);
+      }
+      .green_button {
+         background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .green_button:hover {
+         background-color: color-mix(in srgb, var(--green-4) 50%, transparent);
+         opacity: 1.0;
+      }
+      .green_arrow {
+         background-color: color-mix(in srgb, var(--green-5) 90%, transparent);
+      }
+      .green_arrow:hover {
+         background-color: color-mix(in srgb, var(--green-2) 100%, transparent);
+         opacity: 1.0;
+      }
+      .purple_button {
+         background-color: color-mix(in srgb, var(--purple-2) 90%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .purple_button:hover {
+         background-color: color-mix(in srgb, var(--purple-3) 90%, transparent);
+         opacity: 1.0;
+      }
+      .yellow_button {
+         background-color: color-mix(in srgb, var(--yellow-4) 80%, transparent);
+         font-weight: 550;
+         padding-bottom: 0px;
+         padding-left: 8px;
+         padding-right: 8px;
+         padding-top: 0px;
+      }
+      .yellow_button:hover {
+         background-color: color-mix(in srgb, var(--yellow-4) 100%, transparent);
+         opacity: 1.0;
+      }
 */

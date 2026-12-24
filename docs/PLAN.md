@@ -22,7 +22,7 @@ Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked
 **Milestones hit**
 - Docker build on `ubuntu:26.04` with the host user mapped, so `target/` is user-owned; the binaries run on the host (Ubuntu 26.10, Wayland). `make build`, `make run`, `make install-dev`.
 - Cargo workspace with `zenf-core`, `zenf-cli` (`zenf`) and `zenf-ui`.
-- UI shell replica of the Python app: sidebar and navigation split view, 540px collapse breakpoint, five panes, Settings bound to GSettings, About page with the theme-coloured logo and donate popover. The CSS, icons and schema are copied verbatim from the Python app and bundled with GResource.
+- UI shell replica of the Python app: sidebar and navigation split view, 540px collapse breakpoint, five panes, Settings bound to GSettings, About page with the theme-coloured logo and a donate link. The CSS, icons and schema are copied verbatim from the Python app and bundled with GResource.
 - Window size and state persist. Colour scheme is a Follow System / Light / Dark choice stored in GSettings, chosen on a sub-page of Settings.
 - Run in background (default on): single instance, close hides the window, tray icon (StatusNotifierItem via `ksni`), tray menu with Open Zen Focus and Quit, double-click and middle-click open the window, Ctrl+Q quits. If no tray host exists, closing quits.
 - App icon and `.desktop` file (launcher and Activities), plus the symbolic tray icon. Confirmed working: double-click opens the app, the launcher icon shows, the tray icon is present.

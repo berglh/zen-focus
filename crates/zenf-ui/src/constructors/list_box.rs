@@ -7,7 +7,6 @@
 //! like a `property` row there: the title (left) is dimmed and small, the value (right) is plain.
 //! Both come from libadwaita classes (`dim-label`, `caption`), so there is no CSS of ours.
 use adw::prelude::*;
-use gtk::gdk;
 
 /// One row of an info list
 #[derive(Default)]
@@ -145,60 +144,4 @@ pub fn info_expander(title: &str, rows: &[InfoRow]) -> adw::ExpanderRow {
         expander.add_row(&row.build());
     }
     expander
-}
-
-/// Returns a `gtk::Box` with a `gtk::LinkButton` as its child
-pub fn link_button(label: &str, uri: &str, rmargin: i32, css: &[&str]) -> gtk::Box {
-    let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    button_box.set_halign(gtk::Align::Center);
-    button_box.set_vexpand(false);
-    button_box.set_size_request(0, 32);
-    button_box.set_margin_end(rmargin);
-
-    let button = gtk::LinkButton::builder().label(label).uri(uri).build();
-    button.set_size_request(0, 32);
-    if !css.is_empty() {
-        button.set_css_classes(css);
-    }
-    button_box.append(&button);
-    button_box
-}
-
-/// Returns a `gtk::Box` with a button that copies a value to the clipboard
-pub fn clipboard_button(
-    label: &str,
-    value: &str,
-    tooltip_text: &str,
-    icon_name: &str,
-    tmargin: i32,
-    css: &[&str],
-) -> gtk::Box {
-    let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    button_box.set_halign(gtk::Align::End);
-    button_box.set_vexpand(false);
-    button_box.set_size_request(0, 32);
-    button_box.set_margin_top(tmargin);
-
-    let button = gtk::Button::new();
-    button.set_tooltip_text(Some(tooltip_text));
-    button.set_child(Some(
-        &adw::ButtonContent::builder()
-            .label(label)
-            .icon_name(icon_name)
-            .build(),
-    ));
-    button.set_size_request(0, 32);
-    if !css.is_empty() {
-        button.set_css_classes(css);
-    }
-
-    let value = value.to_owned();
-    button.connect_clicked(move |_| {
-        if let Some(display) = gdk::Display::default() {
-            display.clipboard().set_text(&value);
-        }
-    });
-
-    button_box.append(&button);
-    button_box
 }

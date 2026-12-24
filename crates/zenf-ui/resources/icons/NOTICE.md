@@ -18,7 +18,6 @@ their original licence.
 | `actions/zenf-power-symbolic.svg` | `org.gnome.Settings-power-symbolic` |
 | `actions/zenf-settings-symbolic.svg` | `settings-symbolic` |
 
-The icons were copied unchanged. The other icons in this directory (`zen-focus-*`, `zenf-temp-symbolic`,
-`zenf-copy-symbolic`) are part of Zen Focus and covered by the project licence.
+The icons were copied unchanged. The other icons in this directory (`zen-focus-*`, `zenf-temp-symbolic`) are part of Zen Focus and covered by the project licence.
 
 The rest of the Zen Focus source code is licensed under the MIT licence (see the top-level `LICENSE`).
