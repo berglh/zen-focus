@@ -117,3 +117,7 @@ MIT. See [LICENSE](LICENSE).
 The six symbolic UI icons in `crates/zenf-ui/resources/icons/scalable/actions/` come from the Yaru icon
 theme and are licensed CC-BY-SA-4.0 by their authors. They are bundled so the app looks the same when
 the system icon theme changes. See [the icon notice](crates/zenf-ui/resources/icons/NOTICE.md).
+
+`docs/reference/tuning/ryzen_smu/scripts-vermeer-fixes.patch` modifies scripts from
+[ryzen_smu](https://github.com/amkillam/ryzen_smu) and is licensed GPL-2.0, like the code it changes. It is a
+reference only and is not part of the build. See [its README](docs/reference/tuning/ryzen_smu/README.md).

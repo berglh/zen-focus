@@ -1,0 +1,43 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
+---
+# Hardware data sources
+
+## hwmon
+- hwmon numbering changes between boots: find chips by their `name` file.
+- `k10temp` on the 5950X exposes only Tctl, Tccd1 and Tccd2, with no `temp*_max` or `temp*_crit`.
+- Read latency varies a lot: `k10temp` about 2 µs, nvme about 290 µs, jc42 about 1 ms, nct6798 up to 357 µs. That is
+  why there is one reader thread per device.
+- Attributes cannot be polled or watched with inotify, so polling is the only option.
+
+## ryzen_smu (`/sys/kernel/ryzen_smu_drv`)
+- Reads need no root with the maintainer's driver mode change. The files needed are `pm_table`,
+  `pm_table_version` (4 bytes, little-endian), `pm_table_size`, `version`, `codename` and `drv_version`.
+- Each `pm_table` read makes the driver refresh the table over the SMU. Keep polling at 100 ms or slower.
+- `smn` needs a write before a read; do not use it. Get the CCD count from `k10temp` or CPUID instead.
+- Vermeer (`0x00380805`, 2288 bytes): the thermal limit is at offset `0x010` (90.0 °C on the 5950X). The full offset
+  table and the 2026-12-25 findings are in `docs/PLAN.md` §3. Values are little-endian `f32`; reject implausible values.
+- Per-core slot `i` is `core_id` `i`. `0x430` is the effective clock (matches the kernel's `cpuinfo_avg_freq`, near 0
+  when idle); `0x3F0` is the requested clock, not the real one. Do not label `0x3F0` as "frequency".
+- Each value covers about 1 ms. A reader that samples once per interval shows noise at idle; average several reads.
+- The EDC field (`0x024`) is the limit most of the time, so it is not a measured current (it read 120.0 against a 120 A limit at idle). The app shows an estimate that matches `monitor_cpu.py` in `ryzen_smu`: field × average C0 residency of the physical cores (`0x470`, 16 slots), not below the TDC. Label it an estimate.
+- A higher clock is not more work: at a low EDC the CPU throttles instructions while the clock rises. Anything that
+  ranks settings must report work done, not only clocks.
+- The live PPT/TDC/EDC limits are in the table (`0x000`, `0x008`, `0x020`), so it is the read-back for limit writes.
+- Derive layouts from our own idle/load dumps. Other projects' offset tables are reference only (licensing).
+
+## Board sensors (hwmon)
+- Match by chip name and label, case-insensitive, never by board. A label containing "coolant" is an AIO; show its chip's
+  pump and fan speeds with it. `asusec` has the `VRM` temperature; `nct67xx` has the system fans.
+- Some sensors return an error on read (asusec `temp2`: ENODATA). Skip them at discovery. Hide fans that read 0 RPM.
+
+## Privileged SMU commands (5950X, SMU 56.76.0; Phase 7 only, through `zenf-helper`)
+- Curve Optimizer read: MP1 `0x48`, argument 0 = `(ccd << 28) | ((core % 8) << 20)`, signed result.
+- PPT/TDC/EDC writes: RSMU `0x53` / `0x54` / `0x55`, value × 1000. Lowering is enforced; raising above the BIOS value was
+  not always applied. Always read the limit back from the PM table.
+- IDs differ by generation and unknown IDs can freeze the SMU. Never send an ID that is not verified for the codename.
+
+## CPU information
+`cpuinfo/` reads `/proc/cpuinfo` and `/sys/devices/system/cpu` (caches, cpufreq, boost). The codename comes from the AMD
+family and model table in `architecture.rs`; an unknown model gets no codename row.

@@ -1,0 +1,229 @@
+diff --git a/scripts/monitor_cpu.py b/scripts/monitor_cpu.py
+index d41c741..0291293 100755
+--- a/scripts/monitor_cpu.py
++++ b/scripts/monitor_cpu.py
+@@ -20,8 +20,27 @@ CN_PATH  = FS_PATH + 'codename'
+ 
+ PM_TABLE_FP = False
+ 
+-def is_root():
+-    return os.getenv("SUDO_USER") is not None or os.geteuid() == 0
++# Per-core array offsets (16 floats each) by PM table version.
++# freq is in GHz, activity is C0 residency in %. A voltage offset of None
++# means the average core voltage is derived from the table instead.
++PM_LAYOUTS = {
++    0x240903: {"power": 0x24C, "freq": 0x30C, "activity": 0x32C, "voltage": None},
++    0x380805: {"power": 0x2B0, "freq": 0x430, "activity": 0x470, "voltage": 0x2F0, "freq_is_average": True},
++}
++LAYOUT = PM_LAYOUTS[0x240903]
++
++def max_boost_mhz():
++    # The highest clock the CPU can run at, from cpufreq (kHz). Used to reject impossible values.
++    try:
++        with open('/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq') as f:
++            return int(f.read()) / 1000.0
++    except (OSError, ValueError):
++        return 6000.0
++
++MAX_MHZ = max_boost_mhz()
++
++def has_access():
++    return os.access(SMN_PATH, os.R_OK | os.W_OK) and os.access(PM_PATH, os.R_OK)
+ 
+ def driver_loaded():
+     return os.path.isfile(VER_PATH)
+@@ -114,12 +133,27 @@ def getCodeName():
+         "Raven Ridge",
+         "Raven Ridge 2",
+         "Summit Ridge",
+-        "Pinnacle Ridge"
+-
++        "Pinnacle Ridge",
++        "Rembrandt",
++        "Vermeer",
++        "Vangogh",
++        "Cezanne",
++        "Milan",
++        "Dali",
++        "Lucienne",
++        "Naples",
++        "Chagall",
++        "Raphael",
++        "Phoenix",
++        "Strix Point",
++        "Granite Ridge",
++        "Hawk Point",
++        "Storm Peak",
++        "Strix Halo",
+     ]
+     args = read_file_str(CN_PATH, 2)
+ 
+-    if args != False and int(args) != 0:
++    if args != False and 0 < int(args) < len(codenames):
+         return codenames[int(args)]
+ 
+     return False
+@@ -192,6 +226,10 @@ def getCpuModel():
+     return model.rstrip(' ')
+ 
+ def getCoreVoltage(pm, cores):
++    if LAYOUT["voltage"] is not None:
++        coreV = [read_float(pm, LAYOUT["voltage"] + i * 4) for i in range(cores)]
++        return read_float(pm, 0x02C), read_float(pm, 0x0A0), sum(coreV) / cores
++
+     totalV = i = 0
+     peakV = read_float(pm, 0x0A0)
+     idle = read_float(pm, 0x21C)
+@@ -207,6 +245,10 @@ def getCoreVoltage(pm, cores):
+ 
+     return read_float(pm, 0x02C), peakV, avgV
+ 
++def percent(used, limit):
++    # Limits can read as 0 when the PM table layout differs from the supported one.
++    return used / limit * 100 if limit else 0.0
++
+ def parse_pm_table():
+     codename = getCodeName()
+     ccds     = getCCDCount()
+@@ -225,19 +267,36 @@ def parse_pm_table():
+ 
+         totalA = peakFreq = i = 0
+         while i < cores:
+-            freq = read_float(pm, 0x30C + i * 4) * 1000.0
+-            activity = read_float(pm, 0x32C + i * 4)
+-            power = read_float(pm, 0x24C + i * 4)
+-
+-            if peakFreq < freq:
+-                peakFreq = freq
++            freq = read_float(pm, LAYOUT["freq"] + i * 4) * 1000.0
++            activity = read_float(pm, LAYOUT["activity"] + i * 4)
++            power = read_float(pm, LAYOUT["power"] + i * 4)
++
++            # On Vermeer the frequency is the effective frequency averaged over all the time,
++            # sleep included. Dividing by the C0 residency gives the clock while the core runs,
++            # which is what /proc/cpuinfo shows. The two values are not sampled over exactly the
++            # same window, so below 5% C0 the division gives impossible clocks (up to 70 GHz was
++            # measured on a 5950X); there only the average is shown.
++            avgFreq = freq
++            runFreq = freq
++            if LAYOUT.get("freq_is_average"):
++                runFreq = avgFreq / (activity / 100.0) if activity >= 5.0 else None
++                # Even above 5% C0 a sample can still come out impossible; drop anything over
++                # the CPU's maximum boost clock
++                if runFreq is not None and runFreq > MAX_MHZ:
++                    runFreq = None
++
++            if runFreq is not None and peakFreq < runFreq:
++                peakFreq = runFreq
+ 
+             totalA = totalA + activity
+ 
+-            if activity >= 6.0:
+-                print("Core #{:d}: {:4.0f} MHz  @ {:4.4f} W ({:4.2f} %)".format(i, freq, power, activity))
+-            else:
+-                print("Core #{:d}: Sleeping  @ {:4.4f} W ({:4.2f} %)".format(i, power, activity))
++            # if activity >= 6.0:
++            #     print("Core #{:d}: {:4.0f} MHz  @ {:4.4f} W ({:4.2f} %)".format(i, freq, power, activity))
++            # else:
++            #     print("Core #{:d}: Sleeping  @ {:4.4f} W ({:4.2f} %)".format(i, power, activity))
++            running = "{:4.0f}".format(runFreq) if runFreq is not None else "  --"
++            print("Core #{:2d}: {} MHz (avg {:4.0f} MHz) @ {:7.4f} W ({:6.2f} %)".format(
++                i, running, avgFreq, power, activity))
+             i = i + 1
+ 
+         print("Peak Frequency:  {:.0f} MHz".format(peakFreq))
+@@ -272,9 +331,9 @@ def parse_pm_table():
+         print("Temp:  {:4.2f} °C".format(tempC))
+         print("Core:  {:4.4f} W".format(CorP))
+         print("SoC:   {:4.2f} W / {:4.2f} A / {:4.6f} V".format(SoCP, SoCC, SoCV))
+-        print("PPT:   {:4.2f} W / {:4.0f} W ({:4.2f}%)".format(pptU, pptW, (pptU / pptW * 100)))
+-        print("TDC:   {:4.2f} A / {:4.0f} A ({:4.2f}%)".format(tdcU, tdcA, (tdcU / tdcA * 100)))
+-        print("EDC:   {:4.2f} A / {:4.0f} A ({:4.2f}%)".format(edcU, edcA, (edcU / edcA * 100)))
++        print("PPT:   {:4.2f} W / {:4.0f} W ({:4.2f}%)".format(pptU, pptW, percent(pptU, pptW)))
++        print("TDC:   {:4.2f} A / {:4.0f} A ({:4.2f}%)".format(tdcU, tdcA, percent(tdcU, tdcA)))
++        print("EDC:   {:4.2f} A / {:4.0f} A ({:4.2f}%)".format(edcU, edcA, percent(edcU, edcA)))
+         print("============================================\n")
+ 
+         SoCV  = read_float(pm, 0x0B0)
+@@ -313,16 +372,20 @@ def parse_pm_table():
+         pm = read_pm_table()
+ 
+ def main():
+-    if is_root() == False:
+-        print("Script must be run with root privileges.")
+-        return
+-
+     if driver_loaded() == False:
+         print("The driver doesn't seem to be loaded.")
+         return
+ 
++    if has_access() == False:
++        print("Insufficient permissions to access {0}. Run as root or fix the file permissions.".format(FS_PATH))
++        return
++
+     if pm_table_supported():
+-        if read_file32(PMT_PATH) != 0x240903:
++        global LAYOUT
++        pm_version = read_file32(PMT_PATH)
++        if pm_version in PM_LAYOUTS:
++            LAYOUT = PM_LAYOUTS[pm_version]
++        else:
+             print("WARNING: PM Table version is unsupported. Press any key to continue anyway. Output may be wrong.")
+             input()
+         parse_pm_table()
+diff --git a/scripts/test.py b/scripts/test.py
+index 9b29ef2..f132f90 100755
+--- a/scripts/test.py
++++ b/scripts/test.py
+@@ -68,12 +68,12 @@ def write_file192(file, v1, v2, v3, v4, v5, v6):
+     return result == 24
+ 
+ 
+-def read_file_str(file, expectedLen=9):
++def read_file_str(file, expectedLen=None):
+     with open(file, "r") as fp:
+-        result = fp.read(expectedLen)
++        result = fp.read() if expectedLen is None else fp.read(expectedLen)
+         fp.close()
+ 
+-    if len(result) != expectedLen:
++    if expectedLen is not None and len(result) != expectedLen:
+         print("Read file ({0}) failed with {1}".format(file, len(result)))
+         return False
+ 
+@@ -156,11 +156,19 @@ def test_get_version():
+     if args == False:
+         return False
+ 
+-    v_test = "{:d}.{:d}.{:d}".format(
+-        args[0] >> 16 & 0xFF, args[0] >> 8 & 0xFF, args[0] & 0xFF
+-    )
++    if args[0] & 0xFF000000:
++        v_test = "{:d}.{:d}.{:d}.{:d}".format(
++            args[0] >> 24 & 0xFF,
++            args[0] >> 16 & 0xFF,
++            args[0] >> 8 & 0xFF,
++            args[0] & 0xFF,
++        )
++    else:
++        v_test = "{:d}.{:d}.{:d}".format(
++            args[0] >> 16 & 0xFF, args[0] >> 8 & 0xFF, args[0] & 0xFF
++        )
+ 
+-    if v_test == read_file_str(VER_PATH, 8):
++    if v_test == read_file_str(VER_PATH).strip():
+         print("Retrieved SMU Version: v{0}".format(v_test.split("\n")[0]))
+         return True
+ 
+@@ -192,7 +200,11 @@ def test_get_codename():
+         "Chagall",
+         "Raphael",
+         "Phoenix",
++        "Strix Point",
++        "Granite Ridge",
+         "Hawk Point",
++        "Storm Peak",
++        "Strix Halo",
+     ]
+     args = read_file_str(CN_PATH, 3)
+ 

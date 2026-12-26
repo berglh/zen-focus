@@ -6,18 +6,19 @@ the `ryzen_smu` kernel module, `k10temp` and other `hwmon` chips, with minimal C
 
 Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked **[verify]** are not confirmed facts.
 
-## Progress (updated 2026-12-24)
+## Progress (updated 2026-12-26)
 
 | Phase | Status |
 |---|---|
 | 0. Scaffolding | Done, except the CI skeleton |
 | 1. UI shell replica | Mostly done. Remaining items are listed under Phase 1 in §9 |
-| 2. Core, SMU/k10temp values, CLI | In progress: k10temp temperatures built and running, with separate sampling and display refresh intervals (see Phase 2 in §9). Processor Info pane built; the SMU and Power pane are not started |
-| 3. hwmon, per device | Not started |
+| 2. Core, SMU/k10temp values, CLI | In progress: temperatures (with colour bands), separate sampling and display intervals, and the Processor Info pane are built. Next: the SMU reader, the Power pane and the extra sensors (AIO coolant, VRM, fans) |
+| 3. Sensors everywhere, read-only quick wins | Not started |
 | 4. History, graphs, export, reports | Not started |
-| 5. More sensors | Not started |
-| 6. Benchmark mode | Not started |
-| 7. Writes (Curve Optimizer) | Not started |
+| 5. Built-in profiling tools (no root) | Not started; prototyped as scripts on 2026-12-25 |
+| 6. More sensors | Not started |
+| 7. Privileged features (Curve Optimizer, PBO limits) | Not started; SMU commands verified on the 5950X |
+| 8. Advanced tuning | Not started |
 
 **Milestones hit**
 - Docker build on `ubuntu:26.04` with the host user mapped, so `target/` is user-owned; the binaries run on the host (Ubuntu 26.10, Wayland). `make build`, `make run`, `make install-dev`.
@@ -109,17 +110,30 @@ These facts shape the design.
 | `0x000` / `0x004` | PPT limit / used (W) | limit reads 4096 with no BIOS limit |
 | `0x008` / `0x00C` | TDC limit / used (A) | |
 | `0x010` / `0x014` | Thermal limit / temp (°C) | |
-| `0x020` / `0x024` | EDC limit / used (A) | both 0 on your system |
-| `0x028` / `0x02C` | VID limit / value (V) | |
+| `0x020` / `0x024` | EDC limit / "used" (A) | the second field always equals the limit, so it is not a measured current. Both read 0 under some BIOS PBO settings |
+| `0x028` / `0x02C` | VID limit / value (V) | `0x02C` reads about 0.17 V above the core voltage under load: likely the requested voltage before load-line droop. Peaks near 1.50 V on single-core boost |
 | `0x060` | CPU power (W) | matches the sum of per-core power |
 | `0x064`, `0x0B4`, `0x0B8` | SoC power, voltage, current | |
 | `0x0C0`, `0x0C4`, `0x128`, `0x138` | FCLK, FCLK avg, UCLK, MCLK (MHz) | |
 | `0x2B0` + 4·i | core power (W) | 16 floats |
 | `0x2F0` + 4·i | core voltage (V) | |
 | `0x330` + 4·i | core temperature (°C) | 64 °C under load |
-| `0x3F0` + 4·i | core frequency (GHz) | |
-| `0x430` + 4·i | effective frequency (GHz) | |
+| `0x3F0` + 4·i | target (requested) clock (GHz) | the clock the firmware asks for. Equals the effective clock at stock; was 5 to 8% above it under clock stretching. Not what `/proc/cpuinfo` shows |
+| `0x430` + 4·i | effective clock (GHz) | averaged over sleep, so idle cores read near 0. Matches the kernel's `cpuinfo_avg_freq` within 5 MHz under load. Dividing by C0 gives the running clock only above about 5% C0 |
 | `0x470`, `0x4B0`, `0x4F0` + 4·i | C0 %, C1 %, C6 % | the three sum to ~100% |
+
+**Findings from the 5950X tuning session (2026-12-25, BIOS 5044, SMU 56.76.0).** Measured with the scripts kept in `docs/reference/tuning/` (`core_boost.py`, `set_limits.py`, `sweep_ppt.sh`, `final_bench.sh`), whose README explains the method; the write-up is `docs/reference/tuning/5950X-X570I-tuning.md`.
+- **Sampling window.** Each table value covers about 1 ms: under back-to-back reads the values change every 0.6 to 2 ms, and a 100 ms load burst shows as a clean step. At one read per second a reader sees one millisecond in a thousand, so idle values jump. Averaging many reads (for example every 10 to 100 ms) is needed for stable figures.
+- **Slot order.** Per-core slot `i` is `core_id` `i` (logical CPUs `i` and `i + 16`), verified by loading one core at a time on both CCDs.
+- **Live limits.** PPT/TDC/EDC limits in the table update at once when changed, so the table is the read-back for any limit write.
+- **EDC is not reported as a current.** Its "used" field equals the limit. Its effect can only be judged by clocks and work done.
+- **Clock is not work.** A low EDC (100 A at 180 W) raised the reported clock by 145 MHz while stress-ng did 7% less work: the CPU throttles instructions. Work per MHz (bogo-ops per MHz) exposes it. Any benchmark feature must report work done, not only clocks.
+- **Lowering EDC raised clocks at the same power** down to about 110 A (EDC 120 at 180 W: +2.2% work over EDC 190). The mechanism is not known.
+- **All-core plateau.** With the stock curve the 5950X stopped at about 186 W / 137 A with no limit reached: a voltage/reliability limit. Curve Optimizer moves it; higher power limits do not.
+- **Per-core clocks under a package limit are identical.** Showing 16 identical rows is noise; the UI should collapse them.
+- **Preferred-core ranking.** `acpi_cppc/highest_perf` equals `amd_pstate_prefcore_ranking` (readable without root). It predicted the two best cores, but not the order of the rest.
+- **Memory overclock cost.** DDR4-3733 with FCLK 1866 MHz raised SoC power from 4.8 to 16 W. At a fixed 180 W PPT that took 11 W from the cores: all-core −29 MHz (−0.7%), compute work −0.4%, single-core unchanged within noise. PPT must include SoC power.
+- **Board sensors.** VRM temperature comes from `asusec` (label `VRM`); AIO coolant from `kraken2` (label `Coolant`, with `Pump` and `Fan` speeds). The Kraken's fan reads 0 when its fans run from a motherboard header.
 
 Granite Ridge's layout is unknown. We capture idle/load dumps on the 9600X and derive it the same way (see §9, Phase 2).
 
@@ -246,6 +260,22 @@ Implemented so far: update interval and run in background (Settings pane), windo
 - `--samples N --interval S` gives min/max/mean over a short run.
 - Runs unprivileged when sysfs permissions allow it.
 
+### 5.6 Power pane (design, 2026-12-26)
+Modelled on GNOME Settings > Power: groups of rows, level bars, no custom chrome.
+- **Package limits:** PPT, TDC and EDC as `Gtk.LevelBar` rows, like battery bars: the bar is the live value and its scale is the limit when the table reports one, otherwise the highest value seen. Min and mean in a tooltip (or as markers if a level bar can show them cleanly). The value and limit as text on the right. EDC carries a note that the table reports its limit, not a measured current.
+- **Package:** package power (PPT used), core power, SoC power, core voltage, FCLK/UCLK/MCLK.
+- **Cores:** per-core clock, C0 residency, power, voltage and temperature. The clock source is a setting: SMU effective (default), SMU requested, kernel (`cpuinfo_avg_freq`); optional extra columns to compare them. When every core runs the same clock (a package limit holds), show one row.
+- **Boost ceiling:** `cpuinfo_max_freq` (it rises with the BIOS boost override: 5086 to 5276 MHz with +200). Labelling it as an override needs the part's stock ceiling, which is not exposed directly (research).
+- **Later (Phase 7):** limits become editable through the privileged helper.
+
+### 5.7 Extra sensors (design, 2026-12-26)
+Added generically, not per board: sensors are matched by hwmon chip name and label, case-insensitive.
+- **Liquid cooling:** any sensor whose label contains "coolant" is an AIO. Its chip's pump and fan speeds are shown with it, in one group. A fan that reads 0 RPM on that chip (fans on a motherboard header) is hidden.
+- **VRM:** a sensor labelled "VRM" (asusec on ASUS boards).
+- **Fans:** `fan*_input` from the Super I/O chip (nct67xx and similar) in a Fans group, in RPM. Fans reading 0 are hidden.
+- Sensors that return an error on read (asusec `temp2` returns ENODATA here) are skipped at discovery.
+- Later (Phase 3): a Settings page to show or hide each detected sensor and give chips and sensors custom labels.
+
 ## 6. Plotting and reports
 
 **Live charts (Phase 4)**
@@ -271,6 +301,9 @@ Implemented so far: update interval and run in background (Settings pane), windo
   - The GUI never runs as root. The helper exits after each command.
   - Every write is logged, and the UI shows the previous value for revert.
 - **Safety**: confirm dialogs, conservative bounds, and "reset to BIOS values" always available. Undervolting can crash the machine, which is also why it is a late phase.
+- **Privileged reads.** Reading Curve Optimizer offsets also needs a mailbox command, so it goes through the helper too. The Curve Optimizer pane is built lazily: opening it triggers the GNOME polkit prompt, and nothing privileged runs at startup. A driver attribute that exposes the offsets read-only (§7.1) would remove the prompt for reads.
+- **Verified commands (5950X, SMU 56.76.0).** Curve Optimizer read: MP1 `0x48` with the core mask `(ccd << 28) | ((core % 8) << 20)` in argument 0, signed result (all 0 at stock). PPT/TDC/EDC writes: RSMU `0x53` / `0x54` / `0x55` with the value × 1000; lowering is always enforced, raising above the BIOS values was not applied once and applied later (cause unknown). Every write must be checked by reading the limit back from the PM table. Other generations need their own verified IDs; unknown IDs can freeze the SMU (reported on Granite Ridge).
+- **Open decision: an optional "unlocked" mode.** The maintainer suggested a non-default install option, behind a clear damage warning, that makes the SMU writable without a prompt. Opening the mailbox files (`smu_args`, `rsmu_cmd`, `mp1_smu_cmd`, `smn`) to the user would let any process running as that user send any command, including arbitrary register writes through `smn`, which conflicts with the rule above. A narrower alternative with the same convenience: an optional polkit rule that lets the active local user run `zenf-helper` without a password, so only the helper's typed, validated commands are allowed. To decide before Phase 7.
 
 ### 7.1 Driver requirements and upstream contributions
 
@@ -342,33 +375,56 @@ Each phase ends with something you can run and judge.
 - [x] **Separate the sampling interval from the draw interval** (maintainer request, 2026-12-23; done and confirmed working). New `refresh-interval` GSettings key (default 1.0 s, range 0.1 to 10 s) with a Settings row that explains the overhead (about 0.7 ms of CPU per redraw). The Temperatures `Refresher` uses it, while `interval` stays the sampling interval. Measurements are in §10: sampling at 0.1 s costs nothing measurable; the redraw is what costs CPU (0.1 s / 1.0 s: 0.10%, hidden: about 0.00%, 0.1 s / 5.0 s: 0.05%). Still open: skip redraws when no value changed.
 - [x] Settings rows use the same background as the About rows (`.settings-group row` in `application.css`). Written; not explicitly confirmed on screen in both colour schemes.
 - [x] **Processor Info pane** (2026-12-24; built and running, confirmed by the maintainer; the last separator CSS tweak is not yet confirmed). `zenf-core::cpuinfo` reads `/proc/cpuinfo` (identity, flags, topology) and sysfs (caches under `cpu*/cache`, frequencies and boost under `cpufreq`), with the paths overridable for tests. The pane uses the About pane's list style for the rows and chips for the flags: supported tinted, missing dimmed, other-vendor flags hidden. The codename is looked up from the AMD family and model in `AMD_ARCHITECTURES`; Intel and unknown models get no codename rows. **Decision:** use the kernel's flag names instead of the `raw-cpuid` crate named earlier. It needs no dependency or `unsafe`, matches `lscpu` and shows what the kernel has enabled. The trade-off is that a feature the CPU has but the kernel hides will not show; `raw-cpuid` can be added later for anything the kernel does not expose. **Limitation (stated in the README):** the flags show what the kernel reports as usable, not everything the silicon supports. A feature switched off in the BIOS (the maintainer has virtualisation disabled, so `svm` is missing although the CPU has it), cleared by the kernel, or masked by a hypervisor will not appear. The chip tooltips say "not reported by the kernel" for that reason. **Direction (maintainer, 2026-12-24):** later decode CPUID directly, following AMD's CPUID documentation, which is consistent across their CPUs, and show both views (what the CPU has and what the kernel reports). Until then the kernel-based pane is functional and labelled as such. Open: vulnerability and mitigation status (`/sys/devices/system/cpu/vulnerabilities`), Intel codenames, checking the codename table against more CPUs, and a `zenf cpu` CLI output.
-- [ ] Power pane: still a placeholder.
-- [ ] `ryzen_smu`: codename/version detection, `pm_table` reader, TOML layout loader, **Vermeer layout** (from §3).
+- [~] **SMU reader** (written 2026-12-26, **not yet built or run**): `smu.rs` has layouts as data keyed by version and table size (Vermeer `0x00380805`, 2288 bytes: PPT, TDC and EDC with their limits) and `smu::detect` gives Missing, Unsupported or Supported. `Monitor::start_with_smu` starts a `zenf-smu` reader thread that keeps `pm_table` open and averages 4 reads 2 ms apart per sample, at most every 100 ms. An unknown version shows "Unsupported PM table" on the Power pane. Unmeasured: the load of the 4 reads per sample on the SMU, and the app's own CPU use with the thread running.
+- [~] **Power pane, first slice** (written 2026-12-26, **not yet built or run, not seen in either style**): "Package limits" group with PPT and TDC as `LevelBar` rows (value against the live limit, or the highest value seen when the BIOS sets none; min, mean and max in the tooltip). PPT, TDC and EDC bars use the limits from the PM table and widen to the highest value seen when a value exceeds its limit. EDC reads field `0x024` by the maintainer's decision (2026-12-26). Still to do from §5.6: package, core and SoC power, voltages, memory clocks, the per-core table and the clock-source setting.
+- [~] **CPU frequency block on the Power pane** (written 2026-12-26, revised after the first look; **not yet built or run, not seen in either style**): the Power pane has, top to bottom, "CPU package power", "CPU frequency" (Rank, Core, Current, Mean, Max in MHz per physical core) and "CPU core power" (collapsed; Current shows power and voltage, then Mean, Max, Mean V, Max V). The Min columns are gone from the display but the minimum is still kept (Reset clears it). All the PM table values come from the one `zenf-smu` thread, one sample per interval. The clock is the SMU effective clock (`0x430`, GHz in the table) when the PM table is supported and the core ids are 0 to n-1 (slot `i` is `core_id` `i`, verified on the 5950X only); otherwise the kernel's `cpuinfo_avg_freq`, read by a `zenf-cpufreq` thread that only runs in that case. The Rank column shows `acpi_cppc/highest_perf` of each core's first logical CPU (`zenf-core::cores`) with a yellow star (top eighth of the cores, at least one, ties included) or a fainter yellow bullet (the next two cores, more only when tied). The star fraction and the count of two are choices, not firmware facts: on the 5950X they mark cores 2 and 7 (star) and 0 and 6 (dot). Not included: temperatures (the table has per-core values at `0x330`, not yet shown), collapsing identical per-core rows, the clock-source setting and the comparison columns (§5.6).
+- [~] **Extra temperature and fan sensors** (written 2026-12-26, **not yet built or run**): `hwmon::Kind::Fan`, discovery skips sensors that fail to read and fans that read 0 RPM at start. `monitor.rs` splits chips into groups by chip name and label: Liquid cooling (a chip with a "coolant" sensor, all its sensors), Motherboard (labels containing "VRM"), Fans (`fan*_input` of `nct6*`, `nct7*`, `it87*`). They appear as extra tables on the Temperatures pane; only temperatures are coloured. Limitation: a fan stopped at start-up stays hidden until the app restarts.
+- **EDC (2026-12-26):** the table has no measured EDC. Field `0x024` read 114.6 to 120.0 A against a 120 A limit, and the bar built on it sat high compared with `monitor_cpu.py`. The Power pane now shows the same estimate as that script: the field × the physical cores' average C0 residency (`0x470`), not below the TDC. It is an estimate. Not yet compared side by side under load.
 - [ ] Granite Ridge: dump tool, capture on the 9600X, write its layout.
 - [ ] `zenf snapshot` options: `--format json`, `--samples`, `--interval`.
 - **Sampling and the mean (2026-12-23):** the interval setting controls how often sensors are sampled, and the current value, minimum and maximum are updated on every sample, so they follow the display refresh and catch short spikes. Only the mean (the Welford running mean) is floored: a sample is added to it at most once a second (`MEAN_INTERVAL` in `monitor.rs`), and straight after a reset. `Stats::record` handles current, min and max; `Stats::add_to_mean` handles the mean. `Monitor::start_with` takes an explicit mean interval (zero adds every sample); the CLI snapshot and the reset test use that. Expectation, not measured: the mean calculation is a division per sensor and the reader thread used under 0.005% of a core even at 0.1 s, so this is **not expected to reduce CPU measurably**; the cost that grows with a faster interval is the GTK redraw of the live values (about 0.7 ms per refresh, 0.15% at 1 s and 0.75% at 0.1 s). The only visible effect is that the mean is an average of 1 Hz samples whatever the interval. **Measured after the change** (same method as above, 20 s samples): 1.0 s gave 0.10% CPU, 7.2 wakeups/s, PSS 34.6 MB; 0.1 s gave 0.80% CPU, 54.4 wakeups/s, PSS 34.7 MB, against 0.15% / 0.75% before. That is within run-to-run noise, so flooring the mean did not change CPU or memory, as expected; the reader thread still shows 0.00% at both rates and all the CPU is the GTK main thread redrawing.
 - **Display decision (2026-12-23):** one table per kind of device, created from what is detected (CPU first; later motherboard, fans, AIO and so on), not one table per sensor. The `SensorTable` widget is flat for now. Whether a table such as CPU gets an expandable device tree (k10temp and the SMU sensors together) is deferred until the SMU data arrives. Groups are mapped from hwmon chip names in `monitor.rs` (`group_for_chip`); chips without a group are not monitored yet.
 - **Done when**: GUI and CLI reproduce the `monitor_cpu` data on the 5950X, and the CLI runs on the 9600X.
 
-### Phase 3 — hwmon, per device
-- Generic hwmon discovery (temp, fan, in, curr, power, energy, humidity), labels, units.
-- One reader thread per chip, per-chip interval floors, stale marking, read-latency diagnostics.
-- Grouping and icons per chip, sensible hiding of unused/zero sensors, per-sensor rename and hide.
-- **Done when**: a deliberately slow chip no longer affects other devices' refresh, and the diagnostic view shows it.
+Phases 3 to 8 were reorganised on 2026-12-26 around the maintainer's feature list, cheapest first: read-only views, then tools that need no root, then privileged features, then advanced tuning.
+
+### Phase 3 — Sensors everywhere, read-only quick wins
+- Generic hwmon discovery for every kind (temp, fan, in, curr, power, energy, humidity) with labels and units; stale marking and read-latency diagnostics; one reader thread per chip already exists.
+- **Sensor settings page:** show or hide each detected sensor, custom labels for chips and sensors (stored in GSettings or a small config file).
+- **Processor Info:** preferred-core ranking per core from `acpi_cppc/highest_perf` (no root): a star for the best-ranked cores, a dot for the next tier. Boost ceiling (`cpuinfo_max_freq`), shown as an override when it can be identified (§5.6).
+- **Done when**: every hwmon sensor on the dev machine can be shown, hidden and renamed, and a deliberately slow chip does not delay the others.
 
 ### Phase 4 — History, graphs, export, reports
 - Opt-in ring buffers (default off, startup option), custom chart widget with hover, multi-series.
 - Parquet/CSV export (GUI and CLI), Markdown/HTML report with d3.
 - **Done when**: idle overhead with history off is unchanged from Phase 3, and one-hour history on stays within the memory budget.
 
-### Phase 5 — More sensors
-- NVMe, GPU (AMD/NVIDIA via hwmon/`nvidia-smi`-free paths where possible), fans/pumps, RAPL/energy counters.
+### Phase 5 — Built-in profiling tools (no root)
+The tuning scripts in `docs/reference/tuning/` become features; their README lists the ideas to carry over (work per MHz, MHz per watt, coolant gating). Lessons that must carry over: wait for the coolant to return to a start temperature, discard the first seconds, repeat runs and report the spread, change one setting at a time, and **report work done next to clocks**.
+- **Core profiler:** pins a `nop` loop to one core at a time and records the SMU effective and requested clocks, voltage, power and temperature, next to the kernel's preferred-core ranking (star/dot). Its purpose is to inform per-core Curve Optimizer offsets.
+- **All-core benchmark:** a built-in load in two modes, compute (dense maths with result verification, like stress-ng `matrixprod --verify`) and mix (cache, stream and memcpy). Reports min/avg/max clock, work done and work per MHz, PPT/TDC/EDC against their limits with time at limit, Tctl, CCD, VRM and coolant temperatures. Uses `stress-ng` when installed or an internal load.
+- **Saved runs and comparison:** each run is stored with the system state (BIOS, SMU firmware, limits, memory clocks), and two runs can be compared side by side. Builds on Phase 4.
+- **Done when**: the 5950X's single-core table and the 180 W all-core result from 2026-12-25 can be reproduced in the app within the run-to-run noise.
 
-### Phase 6 — Benchmark mode
-- Named runs with start/stop markers, forced history for the run, summary at the end, report generation.
+### Phase 6 — More sensors
+- NVMe, GPU (AMD/NVIDIA via hwmon/`nvidia-smi`-free paths where possible), RAPL/energy counters. GPU is deliberately later.
 
-### Phase 7 — Writes (Curve Optimizer)
-- Research and verify the SMU commands per generation (§11), build `zenf-helper` + polkit, then the UI with live read-back.
+### Phase 7 — Privileged features (`zenf-helper` + polkit, §7)
+- Build `zenf-helper` with typed, validated commands and the GNOME polkit prompt; decide the optional unlocked mode (§7).
+- **Curve Optimizer pane** (lazy): reads the per-core offsets on open (prompt), shows them per core with the profiler's ranking; writes per core and all-core with read-back and reset.
+- **PBO limits** in the Power pane become editable: PPT/TDC/EDC writes with PM table read-back, bounds, and "restore BIOS values".
+- **Boost override display**, if it can be read from the SMU.
+- **Done when**: Curve Optimizer and PBO limits can be read and changed on the 5950X with a prompt each time, and every change is verified and revertible.
+
+### Phase 8 — Advanced tuning
+- **Auto-sweep of PBO limits:** steps PPT, TDC or EDC, runs the all-core benchmark at each step with coolant gating, and finds the knee and the throttling point (like `sweep_ppt.sh`).
+- **Guided Curve Optimizer:** combines the profiler, stability tests per core (light and idle loads, where undervolts fail) and suggested offsets.
+- **V/F curve mapping:** compare the stock voltage/frequency curve with the tuned one. Needs research: a deterministic way to hold a chosen frequency (stepped load or direct SMU control), or a way to query the curve from the CPU.
+- **Curve Shaper pane** for the Zen generations that have it: like the Curve Optimizer pane, with a 3D chart of the curve by phase and frequency.
+- **Done when**: an auto-sweep on the 5950X finds the 170 to 180 W knee and the EDC throttling point found by hand on 2026-12-25.
+
+### Documentation track (any time)
+- **Ryzen tuning guide** in the repository wiki: what PBO limits, Curve Optimizer, Curve Shaper and the boost override do, how to measure, and the pitfalls (clock is not work, coolant settling, one change at a time). Start from `docs/reference/tuning/5950X-X570I-tuning.md`.
 
 ## 10. Performance budget and how we measure it
 
@@ -455,7 +511,7 @@ How we check:
 - Slow or hanging hwmon drivers: mitigated by per-device threads, stale marking, and not joining threads on exit.
 - Layouts are firmware-version-specific: unknown table versions must degrade to "unsupported" with a raw dump, never guess.
 - `pm_table` reads each trigger an SMU refresh, and other tools polling at the same time add load. Enforce a minimum interval.
-- Curve Optimizer SMU commands are not in the `ryzen_smu` docs. Research needed (RyzenAdj and community sources) before design. **[verify]**
+- Curve Optimizer SMU commands are not in the `ryzen_smu` docs. On the 5950X the read (MP1 `0x48`) is verified; the write (MP1 `0x35`, from ZenStates-Core and a 5800X3D script) is not yet tested through Zen Focus, and other generations use other IDs (Granite Ridge reads with RSMU `0xD5`). See §7.
 - Tray support depends on the desktop. Mitigated by the quit-on-close fallback.
 - Licensing: `ryzen_smu` is GPL, and we only read it through sysfs (no linking). Layouts come from our own dumps. Before copying any offset table from another project, check its licence.
 
