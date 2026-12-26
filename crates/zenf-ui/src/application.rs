@@ -6,8 +6,10 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use zenf_core::APP_ID;
+use zenf_core::cores;
 use zenf_core::hwmon;
 use zenf_core::monitor::Monitor;
+use zenf_core::smu;
 
 use crate::config::{Config, settings_key};
 use crate::content::Content;
@@ -85,8 +87,10 @@ fn build_ui(app: &adw::Application) {
     main_window_box.append(&split_view);
     window.set_content(Some(&main_window_box));
 
-    let monitor = Arc::new(Monitor::start(
+    let monitor = Arc::new(Monitor::start_with_smu(
         Path::new(hwmon::DEFAULT_ROOT),
+        Path::new(smu::SMU_ROOT),
+        Path::new(cores::CPU_DIR),
         Duration::from_secs_f64(config.settings.double(settings_key::INTERVAL)),
     ));
     config.settings.connect_changed(
@@ -100,7 +104,7 @@ fn build_ui(app: &adw::Application) {
     );
 
     let temperature: Rc<dyn Pane> = Rc::new(Temperature::new(&config, Arc::clone(&monitor)));
-    let power: Rc<dyn Pane> = Rc::new(Power::new());
+    let power: Rc<dyn Pane> = Rc::new(Power::new(&config, Arc::clone(&monitor)));
     let processor: Rc<dyn Pane> = Rc::new(Processor::new());
     let navigation = adw::NavigationView::new();
     let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config, &navigation));

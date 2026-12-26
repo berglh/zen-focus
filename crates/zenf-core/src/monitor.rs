@@ -11,41 +11,84 @@
 
 use std::fs::File;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use crate::hwmon::{self, Chip};
+use crate::cores::{self, Core};
+use crate::hwmon::{self, Chip, Kind, Sensor};
+use crate::smu::{self, CoreMetric, Metric};
 use crate::stats::Stats;
 
 const MIN_INTERVAL: Duration = Duration::from_millis(50);
+/// The SMU table is refreshed by the driver on every read, so it is sampled no faster than this
+const SMU_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The minimum time between samples added to the mean. The current value, minimum and
 /// maximum follow the sampling interval, which can be faster.
 pub const MEAN_INTERVAL: Duration = Duration::from_secs(1);
 
-/// The kind of hardware a table of sensors belongs to
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The kind of hardware a table of sensors belongs to, in the order the tables are shown
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Cpu,
+    LiquidCooling,
+    Motherboard,
+    Fans,
+    /// The clocks of the cores from cpufreq. Not listed by [`Monitor::devices`].
+    CpuFrequency,
 }
 
 impl Group {
     pub fn title(self) -> &'static str {
         match self {
             Group::Cpu => "CPU",
+            Group::LiquidCooling => "Liquid cooling",
+            Group::Motherboard => "Motherboard",
+            Group::Fans => "Fans",
+            Group::CpuFrequency => "CPU frequency",
         }
     }
 }
 
-/// Which group a hwmon chip belongs to. Chips without a group are not monitored yet.
-fn group_for_chip(name: &str) -> Option<Group> {
-    match name {
-        "k10temp" => Some(Group::Cpu),
-        _ => None,
+/// Chips whose `fan*_input` files are the system fans (Super I/O chips)
+const SUPER_IO_PREFIXES: &[&str] = &["nct6", "nct7", "it87"];
+
+/// Split a chip into the groups its sensors belong to. Sensors are matched by chip name and
+/// label, case-insensitive, never by board. Chips and sensors without a group are not
+/// monitored yet.
+fn groups_for_chip(chip: &Chip) -> Vec<(Group, Vec<Sensor>)> {
+    let name = chip.name.to_ascii_lowercase();
+    if name == "k10temp" {
+        return vec![(Group::Cpu, chip.sensors.clone())];
     }
+    // A sensor labelled "coolant" is an AIO: its chip's pump and fan speeds go with it
+    let has_coolant = chip.sensors.iter().any(|sensor| {
+        sensor.kind == Kind::Temperature && sensor.label.to_ascii_lowercase().contains("coolant")
+    });
+    if has_coolant {
+        return vec![(Group::LiquidCooling, chip.sensors.clone())];
+    }
+    let super_io = SUPER_IO_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix));
+    let mut vrm = Vec::new();
+    let mut fans = Vec::new();
+    for sensor in &chip.sensors {
+        match sensor.kind {
+            Kind::Temperature if sensor.label.to_ascii_lowercase().contains("vrm") => {
+                vrm.push(sensor.clone());
+            }
+            Kind::Fan if super_io => fans.push(sensor.clone()),
+            _ => {}
+        }
+    }
+    [(Group::Motherboard, vrm), (Group::Fans, fans)]
+        .into_iter()
+        .filter(|(_, sensors)| !sensors.is_empty())
+        .collect()
 }
 
 /// What the UI needs to build a table for a device
@@ -59,6 +102,7 @@ pub struct DeviceInfo {
 #[derive(Clone, Debug)]
 pub struct SensorInfo {
     pub label: String,
+    pub kind: Kind,
     pub unit: &'static str,
     /// The chip's own critical limit, when it reports one
     pub limit: Option<f64>,
@@ -70,6 +114,15 @@ struct Device {
     stats: Mutex<Vec<Option<Stats>>>,
 }
 
+/// The SMU PM table as a device with its own reader thread
+struct SmuDevice {
+    root: PathBuf,
+    layout: &'static smu::Layout,
+    /// The CPU's physical cores, for the EDC estimate
+    cores: usize,
+    stats: Mutex<Vec<Option<Stats>>>,
+}
+
 struct Shared {
     interval_ms: AtomicU64,
     mean_interval: Duration,
@@ -77,8 +130,22 @@ struct Shared {
     stop: AtomicBool,
 }
 
+/// Where the clocks of the cores come from
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockSource {
+    /// The effective clock in the `ryzen_smu` PM table
+    Smu,
+    /// The kernel's `cpuinfo_avg_freq`
+    Kernel,
+}
+
 pub struct Monitor {
     devices: Vec<Arc<Device>>,
+    cores: Vec<Core>,
+    /// The kernel's clocks, read only when the SMU cannot provide them
+    kernel_clocks: Option<Arc<Device>>,
+    smu: Option<Arc<SmuDevice>>,
+    smu_status: smu::Status,
     shared: Arc<Shared>,
     threads: Vec<Thread>,
 }
@@ -93,27 +160,80 @@ impl Monitor {
     /// Like [`Monitor::start`], with an explicit minimum time between samples added to
     /// the mean (zero adds every sample)
     pub fn start_with(root: &Path, interval: Duration, mean_interval: Duration) -> Self {
-        let devices: Vec<Arc<Device>> = hwmon::discover(root)
-            .into_iter()
-            .filter(|chip| !chip.sensors.is_empty())
-            .filter_map(|chip| {
-                let group = group_for_chip(&chip.name)?;
-                Some(Arc::new(Device {
-                    stats: Mutex::new(vec![None; chip.sensors.len()]),
-                    chip,
-                    group,
-                }))
-            })
-            .collect();
+        Self::start_inner(root, None, interval, mean_interval)
+    }
 
+    /// Like [`Monitor::start`], and also read the `ryzen_smu` PM table in `smu_root`
+    /// (normally [`smu::SMU_ROOT`]) when its table version has a known layout
+    ///
+    /// The cores, their ranking and the kernel's clocks come from `cpu_dir` (normally
+    /// [`cores::CPU_DIR`]). The kernel's clocks are only read when the PM table cannot give
+    /// the per-core clocks.
+    pub fn start_with_smu(
+        root: &Path,
+        smu_root: &Path,
+        cpu_dir: &Path,
+        interval: Duration,
+    ) -> Self {
+        Self::start_inner(root, Some((smu_root, cpu_dir)), interval, MEAN_INTERVAL)
+    }
+
+    fn start_inner(
+        root: &Path,
+        smu: Option<(&Path, &Path)>,
+        interval: Duration,
+        mean_interval: Duration,
+    ) -> Self {
+        let mut devices: Vec<Arc<Device>> = hwmon::discover(root)
+            .into_iter()
+            .flat_map(|chip| {
+                groups_for_chip(&chip)
+                    .into_iter()
+                    .map(move |(group, sensors)| Device {
+                        stats: Mutex::new(vec![None; sensors.len()]),
+                        chip: Chip {
+                            name: chip.name.clone(),
+                            dir: chip.dir.clone(),
+                            sensors,
+                        },
+                        group,
+                    })
+            })
+            .filter(|device| !device.chip.sensors.is_empty())
+            .map(Arc::new)
+            .collect();
+        // The sort is stable, so chips keep their hwmon order within a group
+        devices.sort_by_key(|device| device.group);
+        let smu_root = smu.map(|(root, _)| root);
+        let cpu_dir = smu.map(|(_, cpu_dir)| cpu_dir);
+        let cores = cpu_dir.map_or_else(Vec::new, cores::discover);
+        let smu_status = smu_root.map_or(smu::Status::Missing, smu::detect);
+        let smu = match (&smu_status, smu_root) {
+            (smu::Status::Supported(layout), Some(root)) => Some(Arc::new(SmuDevice {
+                root: root.to_owned(),
+                layout,
+                cores: crate::cpuinfo::read().physical_cores,
+                stats: Mutex::new(vec![None; layout.value_count()]),
+            })),
+            _ => None,
+        };
+        // The SMU slot of a core is its id, which is only verified when the ids have no gaps
+        let smu_clocks = smu.is_some()
+            && cores::ids_are_contiguous(&cores)
+            && smu
+                .as_ref()
+                .is_some_and(|smu| cores.len() <= smu.layout.core_slots);
+        let kernel_clocks = cpu_dir
+            .filter(|_| !smu_clocks)
+            .and_then(|cpu_dir| kernel_clock_device(&cores, cpu_dir))
+            .map(Arc::new);
         let shared = Arc::new(Shared {
             interval_ms: AtomicU64::new(interval_ms(interval)),
             mean_interval,
             reset_epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
         });
-
-        let threads = devices
+        let mut threads: Vec<Thread> = devices
             .iter()
             .map(|device| {
                 let device = Arc::clone(device);
@@ -126,12 +246,107 @@ impl Monitor {
                     .clone()
             })
             .collect();
-
+        if let Some(device) = &kernel_clocks {
+            let device = Arc::clone(device);
+            let shared = Arc::clone(&shared);
+            threads.push(
+                thread::Builder::new()
+                    .name("zenf-cpufreq".to_owned())
+                    .spawn(move || read_loop(&device, &shared))
+                    .expect("failed to spawn the cpufreq reader thread")
+                    .thread()
+                    .clone(),
+            );
+        }
+        if let Some(smu) = &smu {
+            let smu = Arc::clone(smu);
+            let shared = Arc::clone(&shared);
+            threads.push(
+                thread::Builder::new()
+                    .name("zenf-smu".to_owned())
+                    .spawn(move || smu_loop(&smu, &shared))
+                    .expect("failed to spawn the SMU reader thread")
+                    .thread()
+                    .clone(),
+            );
+        }
         Self {
             devices,
+            cores,
+            kernel_clocks,
+            smu,
+            smu_status,
             shared,
             threads,
         }
+    }
+
+    /// Whether the `ryzen_smu` driver is usable and its table version is known
+    pub fn smu_status(&self) -> &smu::Status {
+        &self.smu_status
+    }
+
+    /// The physical cores, ordered by id
+    pub fn cores(&self) -> &[Core] {
+        &self.cores
+    }
+
+    /// Where the clocks of the cores come from: the PM table when it has them, otherwise
+    /// the kernel. `None` when there is neither.
+    pub fn clock_source(&self) -> Option<ClockSource> {
+        if self.smu.is_some() && self.kernel_clocks.is_none() {
+            (!self.cores.is_empty()).then_some(ClockSource::Smu)
+        } else {
+            self.kernel_clocks.as_ref().map(|_| ClockSource::Kernel)
+        }
+    }
+
+    /// The statistics of the clock of every core in MHz, in the order of [`Monitor::cores`]
+    pub fn clock_stats(&self) -> Vec<Option<Stats>> {
+        match self.clock_source() {
+            Some(ClockSource::Smu) => self.smu_core_stats(CoreMetric::Clock),
+            Some(ClockSource::Kernel) => {
+                self.kernel_clocks.as_ref().map_or_else(Vec::new, |device| {
+                    device
+                        .stats
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone()
+                })
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The statistics of a PM table value of every core, in the order of [`Monitor::cores`].
+    /// Empty when the PM table cannot be used for the cores.
+    pub fn smu_core_stats(&self, metric: CoreMetric) -> Vec<Option<Stats>> {
+        let Some(smu) = &self.smu else {
+            return Vec::new();
+        };
+        if self.clock_source() != Some(ClockSource::Smu) {
+            return Vec::new();
+        }
+        let stats = smu.stats.lock().unwrap_or_else(PoisonError::into_inner);
+        (0..self.cores.len())
+            .map(|core| {
+                let index = smu.layout.core_index(metric, core)?;
+                stats.get(index).copied().flatten()
+            })
+            .collect()
+    }
+
+    /// The statistics of a PM table value, or `None` before the first reading or when the
+    /// layout of this table version does not have the metric
+    pub fn smu_stats(&self, metric: Metric) -> Option<Stats> {
+        let smu = self.smu.as_ref()?;
+        let index = smu.layout.fields.iter().position(|(m, _)| *m == metric)?;
+        smu.stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(index)
+            .copied()
+            .flatten()
     }
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
@@ -146,6 +361,7 @@ impl Monitor {
                     .iter()
                     .map(|sensor| SensorInfo {
                         label: sensor.label.clone(),
+                        kind: sensor.kind,
                         unit: sensor.kind.unit(),
                         limit: sensor.limit,
                     })
@@ -195,8 +411,87 @@ impl Drop for Monitor {
     }
 }
 
+/// A device for the kernel's average clock of each core, `None` when no core has one
+fn kernel_clock_device(cores: &[Core], cpu_dir: &Path) -> Option<Device> {
+    let sensors: Vec<Sensor> = cores
+        .iter()
+        .map(|core| Sensor {
+            label: format!("Core {}", core.id),
+            kind: Kind::Frequency,
+            input: cpu_dir.join(format!("cpu{}/cpufreq/cpuinfo_avg_freq", core.cpu)),
+            limit: None,
+        })
+        .collect();
+    sensors
+        .iter()
+        .any(|sensor| sensor.input.is_file())
+        .then(|| Device {
+            stats: Mutex::new(vec![None; sensors.len()]),
+            chip: Chip {
+                name: "cpufreq".to_owned(),
+                dir: cpu_dir.to_owned(),
+                sensors,
+            },
+            group: Group::CpuFrequency,
+        })
+}
+
 fn interval_ms(interval: Duration) -> u64 {
     u64::try_from(interval.max(MIN_INTERVAL).as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Publishes readings into a device's statistics, following the reset epoch and the mean
+/// interval
+struct Publisher {
+    epoch: u64,
+    last_mean_update: Option<Instant>,
+}
+
+impl Publisher {
+    fn new(shared: &Shared) -> Self {
+        Self {
+            epoch: shared.reset_epoch.load(Ordering::Acquire),
+            last_mean_update: None,
+        }
+    }
+
+    fn publish(
+        &mut self,
+        stats: &Mutex<Vec<Option<Stats>>>,
+        shared: &Shared,
+        readings: &[Option<f64>],
+        started: Instant,
+    ) {
+        let current_epoch = shared.reset_epoch.load(Ordering::Acquire);
+        let reset = current_epoch != self.epoch;
+        self.epoch = current_epoch;
+        // The current value, minimum and maximum follow every sample, but a sample is only
+        // added to the mean once the mean interval has passed (and straight after a reset)
+        let update_mean = reset
+            || self
+                .last_mean_update
+                .is_none_or(|at| at.elapsed() >= shared.mean_interval);
+        if update_mean {
+            self.last_mean_update = Some(started);
+        }
+        let mut stats = stats.lock().unwrap_or_else(PoisonError::into_inner);
+        for (slot, reading) in stats.iter_mut().zip(readings) {
+            if reset {
+                *slot = None;
+            }
+            if let Some(value) = *reading {
+                match slot {
+                    Some(stats) => {
+                        stats.record(value);
+                        if update_mean {
+                            stats.add_to_mean(value);
+                        }
+                    }
+                    None => *slot = Some(Stats::new(value)),
+                }
+            }
+        }
+    }
 }
 
 fn read_loop(device: &Device, shared: &Shared) {
@@ -209,52 +504,32 @@ fn read_loop(device: &Device, shared: &Shared) {
         .collect();
     let mut readings: Vec<Option<f64>> = vec![None; files.len()];
     let mut buf = [0u8; 32];
-    let mut epoch = shared.reset_epoch.load(Ordering::Acquire);
-    let mut last_mean_update: Option<Instant> = None;
-
+    let mut publisher = Publisher::new(shared);
     while !shared.stop.load(Ordering::Acquire) {
         let started = Instant::now();
-
         for ((file, sensor), reading) in files.iter().zip(&device.chip.sensors).zip(&mut readings) {
             *reading = file.as_ref().and_then(|file| {
                 let len = file.read_at(&mut buf, 0).ok()?;
                 hwmon::parse_reading(&buf[..len], sensor.kind)
             });
         }
-
-        let current_epoch = shared.reset_epoch.load(Ordering::Acquire);
-        let reset = current_epoch != epoch;
-        epoch = current_epoch;
-
-        // The current value, minimum and maximum follow every sample, but a sample is only
-        // added to the mean once the mean interval has passed (and straight after a reset)
-        let update_mean =
-            reset || last_mean_update.is_none_or(|at| at.elapsed() >= shared.mean_interval);
-        if update_mean {
-            last_mean_update = Some(started);
-        }
-
-        {
-            let mut stats = device.stats.lock().unwrap_or_else(PoisonError::into_inner);
-            for (slot, reading) in stats.iter_mut().zip(&readings) {
-                if reset {
-                    *slot = None;
-                }
-                if let Some(value) = *reading {
-                    match slot {
-                        Some(stats) => {
-                            stats.record(value);
-                            if update_mean {
-                                stats.add_to_mean(value);
-                            }
-                        }
-                        None => *slot = Some(Stats::new(value)),
-                    }
-                }
-            }
-        }
-
+        publisher.publish(&device.stats, shared, &readings, started);
         let interval = Duration::from_millis(shared.interval_ms.load(Ordering::Relaxed));
+        thread::park_timeout(interval.saturating_sub(started.elapsed()));
+    }
+}
+
+fn smu_loop(device: &SmuDevice, shared: &Shared) {
+    let Some(mut reader) = smu::Reader::open(&device.root, device.layout, device.cores) else {
+        return;
+    };
+    let mut publisher = Publisher::new(shared);
+    while !shared.stop.load(Ordering::Acquire) {
+        let started = Instant::now();
+        let readings = reader.sample();
+        publisher.publish(&device.stats, shared, &readings, started);
+        let interval =
+            Duration::from_millis(shared.interval_ms.load(Ordering::Relaxed)).max(SMU_MIN_INTERVAL);
         thread::park_timeout(interval.saturating_sub(started.elapsed()));
     }
 }
@@ -265,6 +540,7 @@ mod tests {
 
     use super::*;
     use crate::hwmon::fake::FakeRoot;
+    use crate::testutil::TempDir;
 
     fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -287,6 +563,202 @@ mod tests {
         assert_eq!(devices[0].group, Group::Cpu);
         assert_eq!(devices[0].sensors[0].label, "Tctl");
         assert_eq!(devices[0].sensors[0].unit, "°C");
+    }
+
+    #[test]
+    fn groups_coolant_vrm_and_fans_by_chip_and_label() {
+        let root = FakeRoot::new("groups");
+        root.add_chip(
+            "hwmon0",
+            "nct6798",
+            &[("fan2", None, "1024"), ("temp1", Some("SYSTIN"), "45000")],
+        );
+        root.add_chip(
+            "hwmon1",
+            "asusec",
+            &[
+                ("temp1", Some("Chipset"), "67000"),
+                ("temp3", Some("VRM"), "51000"),
+                ("fan1", Some("VRM HS"), "1247"),
+            ],
+        );
+        root.add_chip(
+            "hwmon2",
+            "kraken2",
+            &[
+                ("temp1", Some("Coolant"), "40700"),
+                ("fan2", Some("Pump"), "2253"),
+            ],
+        );
+        root.add_chip("hwmon3", "k10temp", &[("temp1", Some("Tctl"), "54625")]);
+        let monitor = Monitor::start(root.path(), Duration::from_millis(50));
+        let summary: Vec<(Group, String, Vec<String>)> = monitor
+            .devices()
+            .into_iter()
+            .map(|device| {
+                (
+                    device.group,
+                    device.chip,
+                    device.sensors.into_iter().map(|s| s.label).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Group::Cpu, "k10temp".to_owned(), vec!["Tctl".to_owned()]),
+                (
+                    Group::LiquidCooling,
+                    "kraken2".to_owned(),
+                    vec!["Coolant".to_owned(), "Pump".to_owned()]
+                ),
+                (
+                    Group::Motherboard,
+                    "asusec".to_owned(),
+                    vec!["VRM".to_owned()]
+                ),
+                (Group::Fans, "nct6798".to_owned(), vec!["fan2".to_owned()]),
+            ]
+        );
+    }
+
+    fn fake_smu(test: &str, version: u32, ppt: f32) -> TempDir {
+        let dir = TempDir::new(test);
+        dir.write("pm_table_version", version.to_le_bytes());
+        dir.write("pm_table_size", 2288u64.to_le_bytes());
+        let mut table = vec![0u8; 2288];
+        table[0x000..0x004].copy_from_slice(&180.0f32.to_le_bytes());
+        table[0x004..0x008].copy_from_slice(&ppt.to_le_bytes());
+        dir.write("pm_table", table);
+        dir
+    }
+
+    #[test]
+    fn reads_the_smu_table_and_resets_its_statistics() {
+        let hwmon = FakeRoot::new("smu-hwmon");
+        let driver = fake_smu("smu-driver", 0x0038_0805, 42.0);
+        let monitor = Monitor::start_with_smu(
+            hwmon.path(),
+            driver.path(),
+            Path::new("/nonexistent/cpu"),
+            Duration::from_millis(100),
+        );
+        assert!(matches!(monitor.smu_status(), smu::Status::Supported(_)));
+        wait_for("the first SMU reading", || {
+            monitor.smu_stats(Metric::Ppt).is_some()
+        });
+        assert_eq!(monitor.smu_stats(Metric::PptLimit).unwrap().current, 180.0);
+        assert_eq!(monitor.smu_stats(Metric::Ppt).unwrap().current, 42.0);
+        // A metric the layout has but the table holds as 0 still reads; none are invented
+        assert_eq!(monitor.smu_stats(Metric::Tdc).unwrap().current, 0.0);
+        let mut table = vec![0u8; 2288];
+        table[0x004..0x008].copy_from_slice(&90.0f32.to_le_bytes());
+        driver.write("pm_table", table);
+        wait_for("the new maximum", || {
+            monitor
+                .smu_stats(Metric::Ppt)
+                .is_some_and(|s| s.max == 90.0)
+        });
+        monitor.reset();
+        wait_for("the reset", || {
+            monitor
+                .smu_stats(Metric::Ppt)
+                .is_some_and(|s| s.min == 90.0 && s.count == 1)
+        });
+    }
+
+    fn fake_cpus(test: &str, khz: &[u32]) -> TempDir {
+        let dir = TempDir::new(test);
+        for (cpu, khz) in khz.iter().enumerate() {
+            dir.write(&format!("cpu{cpu}/topology/core_id"), format!("{cpu}\n"));
+            dir.write(
+                &format!("cpu{cpu}/cpufreq/cpuinfo_avg_freq"),
+                format!("{khz}\n"),
+            );
+        }
+        dir
+    }
+
+    #[test]
+    fn the_clocks_come_from_the_smu_when_it_has_them() {
+        let hwmon = FakeRoot::new("clock-smu-hwmon");
+        let driver = TempDir::new("clock-smu-driver");
+        driver.write("pm_table_version", 0x0038_0805u32.to_le_bytes());
+        driver.write("pm_table_size", 2288u64.to_le_bytes());
+        let mut table = vec![0u8; 2288];
+        table[0x430 + 4..0x430 + 8].copy_from_slice(&4.8f32.to_le_bytes());
+        driver.write("pm_table", table);
+        let cpus = fake_cpus("clock-smu-cpus", &[1_000_000, 2_000_000]);
+        let monitor = Monitor::start_with_smu(
+            hwmon.path(),
+            driver.path(),
+            cpus.path(),
+            Duration::from_millis(100),
+        );
+        assert_eq!(monitor.clock_source(), Some(ClockSource::Smu));
+        assert_eq!(monitor.cores().len(), 2);
+        wait_for("the SMU clocks", || {
+            monitor.clock_stats().get(1).is_some_and(Option::is_some)
+        });
+        // Core 1 is slot 1 of the table, in MHz; the kernel's 2000 MHz is not used
+        let clocks = monitor.clock_stats();
+        assert!((clocks[1].unwrap().current - 4800.0).abs() < 0.01);
+        assert_eq!(monitor.smu_core_stats(CoreMetric::Power).len(), 2);
+    }
+
+    #[test]
+    fn the_clocks_fall_back_to_the_kernel_without_the_smu() {
+        let hwmon = FakeRoot::new("clock-kernel-hwmon");
+        let cpus = fake_cpus("clock-kernel-cpus", &[4_530_625, 3_878_482]);
+        let monitor = Monitor::start_with_smu(
+            hwmon.path(),
+            Path::new("/nonexistent/ryzen_smu"),
+            cpus.path(),
+            Duration::from_millis(100),
+        );
+        assert_eq!(monitor.clock_source(), Some(ClockSource::Kernel));
+        wait_for("the kernel clocks", || {
+            monitor.clock_stats().iter().all(Option::is_some)
+        });
+        let clocks = monitor.clock_stats();
+        assert!((clocks[0].unwrap().current - 4530.625).abs() < 1e-6);
+        assert!((clocks[1].unwrap().current - 3878.482).abs() < 1e-6);
+        // The per-core PM table values need the SMU
+        assert!(monitor.smu_core_stats(CoreMetric::Power).is_empty());
+    }
+
+    #[test]
+    fn no_clock_source_without_cores() {
+        let hwmon = FakeRoot::new("clock-none-hwmon");
+        let monitor = Monitor::start_with_smu(
+            hwmon.path(),
+            Path::new("/nonexistent/ryzen_smu"),
+            Path::new("/nonexistent/cpu"),
+            Duration::from_millis(100),
+        );
+        assert_eq!(monitor.clock_source(), None);
+        assert!(monitor.clock_stats().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_smu_table_version_gives_no_values() {
+        let hwmon = FakeRoot::new("smu-unknown-hwmon");
+        let driver = fake_smu("smu-unknown-driver", 0x0054_0004, 42.0);
+        let monitor = Monitor::start_with_smu(
+            hwmon.path(),
+            driver.path(),
+            Path::new("/nonexistent/cpu"),
+            Duration::from_millis(100),
+        );
+        assert!(matches!(
+            monitor.smu_status(),
+            smu::Status::Unsupported {
+                version: 0x0054_0004,
+                ..
+            }
+        ));
+        thread::sleep(Duration::from_millis(200));
+        assert!(monitor.smu_stats(Metric::Ppt).is_none());
     }
 
     #[test]

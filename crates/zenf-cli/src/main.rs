@@ -22,7 +22,7 @@ fn main() {
     );
     let devices = monitor.devices();
     if devices.is_empty() {
-        eprintln!("No supported temperature sensors found (looked for k10temp).");
+        eprintln!("No supported sensors found (looked for k10temp, coolant, VRM and fan sensors).");
         std::process::exit(1);
     }
 
@@ -42,14 +42,17 @@ fn main() {
                     mean,
                     max,
                     ..
-                }) => println!(
-                    "  {:<12} {:>10} {:>10} {:>10} {:>10}",
-                    sensor.label,
-                    format!("{current:.1} {}", sensor.unit),
-                    format!("{min:.1} {}", sensor.unit),
-                    format!("{mean:.1} {}", sensor.unit),
-                    format!("{max:.1} {}", sensor.unit),
-                ),
+                }) => {
+                    let d = sensor.kind.decimals();
+                    println!(
+                        "  {:<12} {:>10} {:>10} {:>10} {:>10}",
+                        sensor.label,
+                        format!("{current:.d$} {}", sensor.unit),
+                        format!("{min:.d$} {}", sensor.unit),
+                        format!("{mean:.d$} {}", sensor.unit),
+                        format!("{max:.d$} {}", sensor.unit),
+                    );
+                }
                 None => println!("  {:<12} {:>10}", sensor.label, "n/a"),
             }
         }

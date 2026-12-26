@@ -62,6 +62,17 @@ columnview.sensor-table row cell {
   font-feature-settings: "tnum";
 }
 
+/* ### Core ranking ###
+   A star marks the best-ranked cores and a dot the next best, both in yellow like the warm
+   temperatures. The dot is fainter, so it does not outweigh the star. */
+.rank-best,
+.rank-good {
+  color: var(--yellow-3);
+  color: oklab(from var(--yellow-3) var(--standalone-color-oklab));
+}
+.rank-good {
+  opacity: 0.6;
+}
 /* ### Logo ###
    The symbolic accent colour defaults to var(--accent-color), which libadwaita lightens on dark
    themes. The logo uses the saturated var(--accent-bg-color), like the window accent. */

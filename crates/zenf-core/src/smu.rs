@@ -3,10 +3,308 @@
 //! The driver exposes the table as a binary sysfs file whose layout depends on the table
 //! version, so a value is only read for versions whose layout is known (see the plan).
 //! Reading the file is allowed for any user, and each read makes the driver refresh the table.
-use std::fs;
+use std::fs::{self, File};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use crate::hwmon::Kind;
 
 pub const SMU_ROOT: &str = "/sys/kernel/ryzen_smu_drv";
+
+/// A value the app reads from the PM table
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metric {
+    PptLimit,
+    Ppt,
+    TdcLimit,
+    Tdc,
+    EdcLimit,
+    Edc,
+}
+
+impl Metric {
+    pub fn label(self) -> &'static str {
+        match self {
+            Metric::PptLimit => "PPT limit",
+            Metric::Ppt => "PPT",
+            Metric::TdcLimit => "TDC limit",
+            Metric::Tdc => "TDC",
+            Metric::EdcLimit => "EDC limit",
+            Metric::Edc => "EDC",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Metric::PptLimit | Metric::Ppt => "W",
+            Metric::TdcLimit | Metric::Tdc | Metric::EdcLimit | Metric::Edc => "A",
+        }
+    }
+}
+
+/// A value the table has for every core
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreMetric {
+    /// The effective clock: averaged over sleep, so idle cores read near 0
+    Clock,
+    Power,
+    Voltage,
+}
+
+impl CoreMetric {
+    pub fn kind(self) -> Kind {
+        match self {
+            CoreMetric::Clock => Kind::Frequency,
+            CoreMetric::Power => Kind::Power,
+            CoreMetric::Voltage => Kind::Voltage,
+        }
+    }
+
+    /// The factor from the `f32` in the table to the unit of [`CoreMetric::kind`]
+    /// (the table holds clocks in GHz)
+    fn scale(self) -> f64 {
+        match self {
+            CoreMetric::Clock => 1000.0,
+            CoreMetric::Power | CoreMetric::Voltage => 1.0,
+        }
+    }
+
+    /// Values above this, in the unit of [`CoreMetric::kind`], are not trusted
+    fn plausible_max(self) -> f64 {
+        match self {
+            CoreMetric::Clock => 10_000.0,
+            CoreMetric::Power => 500.0,
+            CoreMetric::Voltage => 3.0,
+        }
+    }
+}
+
+/// Where the metrics are in the PM table of one table version. Layouts are derived from our
+/// own idle and load dumps (see the plan); other projects' offset tables are not used.
+///
+/// The EDC field (`0x024`) is the limit most of the time, so it is not shown as it is: see
+/// [`edc_estimate`].
+#[derive(Debug)]
+pub struct Layout {
+    pub version: u32,
+    pub name: &'static str,
+    /// The size the driver reports in `pm_table_size`. A different size means another table.
+    pub table_size: usize,
+    /// Metric and byte offset of its little-endian `f32`
+    pub fields: &'static [(Metric, usize)],
+    /// Metric and byte offset of the first slot of each per-core array of `f32`
+    pub core_fields: &'static [(CoreMetric, usize)],
+    /// Offset of the per-core C0 residency array (% of time awake), one `f32` per core slot
+    pub c0_offset: usize,
+    /// The number of core slots in the per-core arrays
+    pub core_slots: usize,
+}
+
+/// Vermeer (Ryzen 5000), from the 5950X dumps
+const VERMEER: Layout = Layout {
+    version: 0x0038_0805,
+    name: "Vermeer",
+    table_size: 2288,
+    fields: &[
+        (Metric::PptLimit, 0x000),
+        (Metric::Ppt, 0x004),
+        (Metric::TdcLimit, 0x008),
+        (Metric::Tdc, 0x00C),
+        (Metric::EdcLimit, 0x020),
+        (Metric::Edc, 0x024),
+    ],
+    core_fields: &[
+        (CoreMetric::Clock, 0x430),
+        (CoreMetric::Power, 0x2B0),
+        (CoreMetric::Voltage, 0x2F0),
+    ],
+    c0_offset: 0x470,
+    core_slots: 16,
+};
+
+impl Layout {
+    /// The number of values in a sample: the scalar fields, then the slots of each core array
+    pub fn value_count(&self) -> usize {
+        self.fields.len() + self.core_fields.len() * self.core_slots
+    }
+
+    /// The position of a core's value in a sample
+    pub fn core_index(&self, metric: CoreMetric, core: usize) -> Option<usize> {
+        let array = self.core_fields.iter().position(|(m, _)| *m == metric)?;
+        (core < self.core_slots).then_some(self.fields.len() + array * self.core_slots + core)
+    }
+}
+
+/// The table versions with a known layout
+pub const LAYOUTS: &[&Layout] = &[&VERMEER];
+
+/// What the driver offers on this machine
+#[derive(Debug)]
+pub enum Status {
+    /// The driver is not loaded, or its files cannot be read
+    Missing,
+    /// The driver is loaded but the table has no known layout. Nothing is guessed.
+    Unsupported {
+        version: u32,
+        size: Option<u64>,
+    },
+    Supported(&'static Layout),
+}
+
+/// Check the driver in `root` (normally [`SMU_ROOT`]) and pick the layout for its table
+pub fn detect(root: &Path) -> Status {
+    let Some(version) = read_version(root) else {
+        return Status::Missing;
+    };
+    let size = fs::read(root.join("pm_table_size"))
+        .ok()
+        .and_then(|bytes| parse_size(&bytes));
+    match LAYOUTS.iter().find(|layout| layout.version == version) {
+        Some(layout) if size == Some(layout.table_size as u64) => Status::Supported(layout),
+        _ => Status::Unsupported { version, size },
+    }
+}
+
+fn read_version(root: &Path) -> Option<u32> {
+    let bytes = fs::read(root.join("pm_table_version")).ok()?;
+    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+}
+
+/// `pm_table_size` is a little-endian integer of 4 or 8 bytes
+fn parse_size(bytes: &[u8]) -> Option<u64> {
+    match bytes.len() {
+        4 => Some(u64::from(u32::from_le_bytes(bytes.try_into().ok()?))),
+        8 => Some(u64::from_le_bytes(bytes.try_into().ok()?)),
+        _ => None,
+    }
+}
+
+/// Reads of the table in one sample. Each value covers about 1 ms, so one read per interval
+/// shows noise at idle; the reads of a sample are averaged. Every read makes the driver
+/// refresh the table over the SMU, so this is kept small. The effect on the SMU has not
+/// been measured.
+const SAMPLE_READS: usize = 4;
+/// The time between the reads of a sample. Values change every 0.6 to 2 ms.
+const SAMPLE_SPACING: Duration = Duration::from_millis(2);
+/// Values above this are not trusted (the PPT limit reads 4096 when the BIOS sets none)
+const PLAUSIBLE_MAX: f64 = 5000.0;
+
+/// Reads the PM table through one open file
+pub struct Reader {
+    file: File,
+    buf: Vec<u8>,
+    layout: &'static Layout,
+    /// The CPU's physical cores, which fill the first core slots
+    cores: usize,
+}
+
+impl Reader {
+    pub fn open(root: &Path, layout: &'static Layout, cores: usize) -> Option<Self> {
+        Some(Self {
+            cores: cores.clamp(1, layout.core_slots),
+            file: File::open(root.join("pm_table")).ok()?,
+            buf: vec![0; layout.table_size],
+            layout,
+        })
+    }
+
+    /// Replace the EDC field in `values` with its estimate: the field scaled by the cores'
+    /// C0 residency, and not below the TDC. Without both, the EDC is `None`.
+    fn apply_edc_estimate(&self, table: &[u8], values: &mut [Option<f64>]) {
+        let index = |wanted| {
+            self.layout
+                .fields
+                .iter()
+                .position(|(metric, _)| *metric == wanted)
+        };
+        let (Some(edc), Some(tdc)) = (index(Metric::Edc), index(Metric::Tdc)) else {
+            return;
+        };
+        values[edc] = values[edc]
+            .and_then(|field| edc_estimate(table, self.layout, self.cores, field))
+            .zip(values[tdc])
+            .map(|(estimate, tdc)| estimate.max(tdc));
+    }
+
+    /// One averaged sample: a value per entry of the layout's fields, `None` when the table
+    /// could not be read or the value is not plausible
+    pub fn sample(&mut self) -> Vec<Option<f64>> {
+        let mut sums = vec![(0.0, 0u32); self.layout.value_count()];
+        for read in 0..SAMPLE_READS {
+            if read > 0 {
+                thread::sleep(SAMPLE_SPACING);
+            }
+            let Ok(len) = self.file.read_at(&mut self.buf, 0) else {
+                continue;
+            };
+            let table = &self.buf[..len];
+            let mut values = parse_table(table, self.layout.fields);
+            self.apply_edc_estimate(table, &mut values);
+            values.extend(parse_core_arrays(table, self.layout));
+            for (sum, value) in sums.iter_mut().zip(values) {
+                if let Some(value) = value {
+                    sum.0 += value;
+                    sum.1 += 1;
+                }
+            }
+        }
+        sums.into_iter()
+            .map(|(sum, count)| (count > 0).then(|| sum / f64::from(count)))
+            .collect()
+    }
+}
+
+/// An estimate of the EDC in use. The table has no measured EDC: its field (`0x024`) is the
+/// limit most of the time. It is scaled by the average C0 residency of the cores, and the
+/// caller keeps it at or above the TDC. This is the estimate the `monitor_cpu.py` script of
+/// the `ryzen_smu` project reports, so the two agree. It is an estimate, not a measurement.
+fn edc_estimate(table: &[u8], layout: &Layout, cores: usize, field: f64) -> Option<f64> {
+    let mut total = 0.0;
+    for core in 0..cores {
+        let offset = layout.c0_offset + 4 * core;
+        let bytes: [u8; 4] = table.get(offset..offset + 4)?.try_into().ok()?;
+        let c0 = f64::from(f32::from_le_bytes(bytes));
+        if !(0.0..=100.0).contains(&c0) {
+            return None;
+        }
+        total += c0;
+    }
+    Some(field * total / cores as f64 / 100.0)
+}
+
+/// The per-core arrays of a table, in the unit of each metric: slot by slot, array by array.
+/// A value is `None` when it lies outside the table, is not finite or is implausible.
+fn parse_core_arrays(table: &[u8], layout: &Layout) -> Vec<Option<f64>> {
+    let mut values = Vec::with_capacity(layout.core_fields.len() * layout.core_slots);
+    for &(metric, base) in layout.core_fields {
+        for slot in 0..layout.core_slots {
+            let offset = base + 4 * slot;
+            values.push(
+                table
+                    .get(offset..offset + 4)
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .map(|bytes: [u8; 4]| f64::from(f32::from_le_bytes(bytes)) * metric.scale())
+                    .filter(|value| (0.0..=metric.plausible_max()).contains(value)),
+            );
+        }
+    }
+    values
+}
+
+/// The values of `fields` in a table. A value is `None` when it lies outside the table, is
+/// not finite or is implausible.
+fn parse_table(table: &[u8], fields: &[(Metric, usize)]) -> Vec<Option<f64>> {
+    fields
+        .iter()
+        .map(|&(_, offset)| {
+            let bytes: [u8; 4] = table.get(offset..offset + 4)?.try_into().ok()?;
+            let value = f64::from(f32::from_le_bytes(bytes));
+            (0.0..=PLAUSIBLE_MAX).contains(&value).then_some(value)
+        })
+        .collect()
+}
 
 /// PM table versions whose thermal limit offset is known, from the Vermeer dumps in the plan
 const THERMAL_LIMIT_OFFSETS: &[(u32, usize)] = &[(0x0038_0805, 0x010)];
@@ -64,16 +362,148 @@ mod tests {
         dir.write("pm_table_version", 0x0054_0004u32.to_le_bytes());
         dir.write("pm_table", vec![0u8; 64]);
         assert_eq!(thermal_limit_from(dir.path()), None);
-
         let mut table = vec![0u8; 64];
         table[0x10..0x14].copy_from_slice(&90.0f32.to_le_bytes());
         dir.write("pm_table_version", 0x0038_0805u32.to_le_bytes());
         dir.write("pm_table", table);
         assert_eq!(thermal_limit_from(dir.path()), Some(90.0));
-
         assert_eq!(
             thermal_limit_from(Path::new("/nonexistent/ryzen_smu")),
             None
         );
+    }
+
+    fn vermeer_table() -> Vec<u8> {
+        let mut table = vec![0u8; 2288];
+        for (offset, value) in [
+            (0x000, 180.0f32),
+            (0x004, 42.5),
+            (0x008, 150.0),
+            (0x00C, 11.5),
+            (0x020, 120.0),
+            (0x024, 118.0),
+        ] {
+            table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        table
+    }
+
+    fn fake_driver(test: &str, version: u32, size: u64, table: Vec<u8>) -> TempDir {
+        let dir = TempDir::new(test);
+        dir.write("pm_table_version", version.to_le_bytes());
+        dir.write("pm_table_size", size.to_le_bytes());
+        dir.write("pm_table", table);
+        dir
+    }
+
+    #[test]
+    fn parses_the_vermeer_fields() {
+        let values = parse_table(&vermeer_table(), VERMEER.fields);
+        assert_eq!(
+            values,
+            [
+                Some(180.0),
+                Some(42.5),
+                Some(150.0),
+                Some(11.5),
+                Some(120.0),
+                Some(118.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn implausible_values_and_short_tables_give_none() {
+        let mut table = vermeer_table();
+        table[0x004..0x008].copy_from_slice(&f32::NAN.to_le_bytes());
+        table[0x00C..0x010].copy_from_slice(&(-1.0f32).to_le_bytes());
+        table[0x020..0x024].copy_from_slice(&1.0e9f32.to_le_bytes());
+        let values = parse_table(&table, VERMEER.fields);
+        assert_eq!(values[0], Some(180.0));
+        assert_eq!(values[1], None);
+        assert_eq!(values[3], None);
+        assert_eq!(values[4], None);
+        assert_eq!(parse_table(&table[..0x00C], VERMEER.fields)[3], None);
+    }
+
+    #[test]
+    fn detects_the_driver_state() {
+        let dir = fake_driver("smu-detect", 0x0038_0805, 2288, vermeer_table());
+        assert!(
+            matches!(detect(dir.path()), Status::Supported(layout) if layout.name == "Vermeer")
+        );
+        // A known version with another size is a different table
+        let dir = fake_driver("smu-size", 0x0038_0805, 1000, vermeer_table());
+        assert!(matches!(
+            detect(dir.path()),
+            Status::Unsupported {
+                version: 0x0038_0805,
+                size: Some(1000)
+            }
+        ));
+        let dir = fake_driver("smu-unknown", 0x0054_0004, 2288, vermeer_table());
+        assert!(matches!(detect(dir.path()), Status::Unsupported { .. }));
+        assert!(matches!(
+            detect(Path::new("/nonexistent/ryzen_smu")),
+            Status::Missing
+        ));
+    }
+
+    #[test]
+    fn reads_the_per_core_arrays_in_their_units() {
+        let mut table = vermeer_table();
+        let mut set = |offset: usize, value: f32| {
+            table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        set(0x430 + 4 * 7, 4.8); // GHz in the table, MHz out
+        set(0x2B0 + 4 * 7, 11.7);
+        set(0x2F0 + 4 * 7, 1.35);
+        set(0x2F0 + 4 * 8, 9.0); // implausible voltage
+        let values = parse_core_arrays(&table, &VERMEER);
+        let index = |metric, core| VERMEER.core_index(metric, core).unwrap() - VERMEER.fields.len();
+        assert_eq!(values.len(), 48);
+        assert!((values[index(CoreMetric::Clock, 7)].unwrap() - 4800.0).abs() < 0.01);
+        assert!((values[index(CoreMetric::Power, 7)].unwrap() - 11.7).abs() < 1e-4);
+        assert!((values[index(CoreMetric::Voltage, 7)].unwrap() - 1.35).abs() < 1e-4);
+        assert_eq!(values[index(CoreMetric::Voltage, 8)], None);
+        assert_eq!(VERMEER.core_index(CoreMetric::Clock, 16), None);
+        assert_eq!(VERMEER.value_count(), 6 + 48);
+    }
+
+    #[test]
+    fn a_sample_reads_the_table() {
+        let dir = fake_driver("smu-sample", 0x0038_0805, 2288, vermeer_table());
+        let mut reader = Reader::open(dir.path(), &VERMEER, 16).unwrap();
+        let sample = reader.sample();
+        assert_eq!(sample[1], Some(42.5));
+        assert_eq!(sample[4], Some(120.0));
+    }
+
+    #[test]
+    fn the_edc_is_the_field_scaled_by_c0_and_not_below_the_tdc() {
+        let mut table = vermeer_table();
+        // 4 cores at 50% C0 and the rest asleep: 12.5% on average over 16 slots
+        for core in 0..4 {
+            let offset = VERMEER.c0_offset + 4 * core;
+            table[offset..offset + 4].copy_from_slice(&50.0f32.to_le_bytes());
+        }
+        let dir = fake_driver("smu-edc", 0x0038_0805, 2288, table.clone());
+        let edc = |cores| Reader::open(dir.path(), &VERMEER, cores).unwrap().sample()[5];
+        // 118 A field x 12.5% = 14.75 A, which is above the 11.5 A TDC
+        assert!((edc(16).unwrap() - 14.75).abs() < 1e-4);
+        // Over the 4 busy cores of a 4-core part the average is 50%
+        assert!((edc(4).unwrap() - 59.0).abs() < 1e-4);
+        // Never below the TDC
+        table[0x00C..0x010].copy_from_slice(&30.0f32.to_le_bytes());
+        let dir = fake_driver("smu-edc-floor", 0x0038_0805, 2288, table);
+        let sample = Reader::open(dir.path(), &VERMEER, 16).unwrap().sample();
+        assert_eq!(sample[5], Some(30.0));
+    }
+
+    #[test]
+    fn parses_both_size_widths() {
+        assert_eq!(parse_size(&2288u32.to_le_bytes()), Some(2288));
+        assert_eq!(parse_size(&2288u64.to_le_bytes()), Some(2288));
+        assert_eq!(parse_size(b"22"), None);
     }
 }

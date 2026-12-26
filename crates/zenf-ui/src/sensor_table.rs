@@ -2,6 +2,8 @@ use std::cell::RefCell;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use zenf_core::cores::Tier;
+use zenf_core::hwmon::Kind;
 use zenf_core::monitor::SensorInfo;
 use zenf_core::stats::Stats;
 use zenf_core::thermal::{self, Band};
@@ -21,6 +23,14 @@ mod imp {
     pub struct SensorRow {
         #[property(get, set)]
         label: RefCell<String>,
+        /// The firmware ranking of a core, as text
+        #[property(get, set)]
+        rank: RefCell<String>,
+        /// A symbol before the rank, such as the star of a best-ranked core
+        #[property(get, set)]
+        marker: RefCell<String>,
+        #[property(get, set)]
+        marker_classes: RefCell<Vec<String>>,
         #[property(get, set)]
         current: RefCell<String>,
         #[property(get, set)]
@@ -29,6 +39,11 @@ mod imp {
         mean: RefCell<String>,
         #[property(get, set)]
         maximum: RefCell<String>,
+        /// The mean and maximum voltage, in the core power table
+        #[property(get, set)]
+        voltage_mean: RefCell<String>,
+        #[property(get, set)]
+        voltage_maximum: RefCell<String>,
         // The CSS classes of each value cell: "numeric", plus a colour class for its band
         #[property(get, set)]
         current_classes: RefCell<Vec<String>>,
@@ -71,6 +86,18 @@ impl SensorRow {
         row
     }
 
+    fn set_ranking(&self, tier: Tier, rank: Option<u32>) {
+        // The dot is a bullet, which is smaller than the star
+        let (marker, class) = match tier {
+            Tier::Best => ("★", Some("rank-best")),
+            Tier::Good => ("•", Some("rank-good")),
+            Tier::Other => ("", None),
+        };
+        self.set_rank(rank.map_or_else(String::new, |rank| rank.to_string()));
+        self.set_marker(marker);
+        self.set_marker_classes(class.map(str::to_owned).into_iter().collect::<Vec<_>>());
+    }
+
     /// Set the classes of a value cell: "numeric" and the colour of the band, if it has one
     fn set_classes(&self, property: &str, band: Band) {
         let mut classes = vec!["numeric".to_owned()];
@@ -94,11 +121,15 @@ pub struct Colouring {
     pub limit_override: Option<f64>,
 }
 
-/// A table of sensors with Current, Min, Mean and Max columns
+/// A table of sensors with Current, Min, Mean and Max columns. A table can leave out the Min
+/// column (the minimum is still kept) and add a Rank column.
 pub struct SensorTable {
     widget: gtk::ScrolledWindow,
     rows: Vec<SensorRow>,
     units: Vec<&'static str>,
+    decimals: Vec<usize>,
+    /// Only temperatures are coloured by the thermal bands
+    coloured: Vec<bool>,
     /// The thermal limit of each sensor, from its chip or the CPU
     limits: Vec<Option<f64>>,
     /// The band last applied to each value cell, so a class changes only when a value
@@ -109,42 +140,85 @@ pub struct SensorTable {
 impl SensorTable {
     /// `fallback_limit` is the thermal limit for sensors whose chip reports none
     pub fn new(sensors: &[SensorInfo], fallback_limit: Option<f64>) -> Self {
+        Self::build(sensors, fallback_limit, true, None)
+    }
+
+    /// A table of cores without the Min column, with a Rank column: the firmware ranking
+    /// and a star or dot for the best cores
+    pub fn with_ranks(sensors: &[SensorInfo], ranks: &[(Tier, Option<u32>)]) -> Self {
+        Self::build(sensors, None, false, Some(ranks))
+    }
+
+    fn build(
+        sensors: &[SensorInfo],
+        fallback_limit: Option<f64>,
+        show_min: bool,
+        ranks: Option<&[(Tier, Option<u32>)]>,
+    ) -> Self {
         let rows: Vec<SensorRow> = sensors
             .iter()
             .map(|sensor| SensorRow::new(&sensor.label))
             .collect();
-        let store = gio::ListStore::new::<SensorRow>();
-        store.extend_from_slice(&rows);
-
-        let view = gtk::ColumnView::builder()
-            .model(&gtk::NoSelection::new(Some(store)))
-            .css_classes(["sensor-table"])
-            .build();
-        view.append_column(&text_column("Sensor", "label", None));
+        for (row, (tier, rank)) in rows.iter().zip(ranks.unwrap_or_default()) {
+            row.set_ranking(*tier, *rank);
+        }
+        let view = table_view(&rows);
+        // A table of cores has the rank first and names its first column "Core"
+        if ranks.is_some() {
+            view.append_column(&rank_column());
+        }
+        let title = if ranks.is_some() { "Core" } else { "Sensor" };
+        view.append_column(&text_column(title, "label", None, false));
         for (title, (text, classes)) in ["Current", "Min", "Mean", "Max"]
             .into_iter()
             .zip(VALUE_COLUMNS)
         {
-            view.append_column(&text_column(title, text, Some(classes)));
+            if show_min || text != "minimum" {
+                view.append_column(&text_column(title, text, Some(classes), true));
+            }
         }
 
-        // The table is as tall as its rows, the pane around it does the scrolling
-        let widget = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .child(&view)
-            .build();
-
         Self {
-            widget,
+            widget: scrolled(&view),
             bands: RefCell::new(vec![[Band::Normal; 4]; rows.len()]),
             rows,
             units: sensors.iter().map(|sensor| sensor.unit).collect(),
+            decimals: sensors.iter().map(|s| s.kind.decimals()).collect(),
+            coloured: sensors
+                .iter()
+                .map(|s| s.kind == Kind::Temperature)
+                .collect(),
             limits: sensors
                 .iter()
                 .map(|sensor| sensor.limit.or(fallback_limit))
                 .collect(),
+        }
+    }
+
+    /// A table of core power with the voltage beside it: the Current column shows both, then
+    /// the mean and maximum power and the mean and maximum voltage. Fill it with
+    /// [`SensorTable::update_core_power`].
+    pub fn core_power(labels: &[String]) -> Self {
+        let rows: Vec<SensorRow> = labels.iter().map(|label| SensorRow::new(label)).collect();
+        let view = table_view(&rows);
+        view.append_column(&text_column("Core", "label", None, false));
+        for (title, property) in [
+            ("Current", "current"),
+            ("Mean", "mean"),
+            ("Max", "maximum"),
+            ("Mean V", "voltage-mean"),
+            ("Max V", "voltage-maximum"),
+        ] {
+            view.append_column(&text_column(title, property, None, true));
+        }
+        Self {
+            widget: scrolled(&view),
+            bands: RefCell::new(Vec::new()),
+            rows,
+            units: Vec::new(),
+            decimals: Vec::new(),
+            coloured: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -173,10 +247,13 @@ impl SensorTable {
             {
                 row.set_text(
                     text,
-                    &value.map_or_else(|| "—".to_owned(), |value| format!("{value:.1} {unit}")),
+                    &value.map_or_else(
+                        || "—".to_owned(),
+                        |value| format!("{value:.*} {unit}", self.decimals[index]),
+                    ),
                 );
                 let band = match (colouring, value) {
-                    (Some(colouring), Some(value)) => {
+                    (Some(colouring), Some(value)) if self.coloured[index] => {
                         thermal::band(value, limit, colouring.cool_below)
                     }
                     _ => Band::Normal,
@@ -190,14 +267,142 @@ impl SensorTable {
     }
 }
 
+impl SensorTable {
+    /// Show new statistics in a table made by [`SensorTable::core_power`], one entry per core
+    pub fn update_core_power(&self, power: &[Option<Stats>], voltage: &[Option<Stats>]) {
+        let value = |stats: Option<&Option<Stats>>, pick: fn(&Stats) -> f64, decimals, unit| {
+            stats.copied().flatten().map_or_else(
+                || "—".to_owned(),
+                |stats| format!("{:.decimals$} {unit}", pick(&stats)),
+            )
+        };
+        for (index, row) in self.rows.iter().enumerate() {
+            let (power, voltage) = (power.get(index), voltage.get(index));
+            let current = format!(
+                "{} / {}",
+                value(
+                    power,
+                    |s| s.current,
+                    Kind::Power.decimals(),
+                    Kind::Power.unit()
+                ),
+                value(
+                    voltage,
+                    |s| s.current,
+                    Kind::Voltage.decimals(),
+                    Kind::Voltage.unit()
+                ),
+            );
+            row.set_text("current", &current);
+            row.set_text(
+                "mean",
+                &value(
+                    power,
+                    |s| s.mean,
+                    Kind::Power.decimals(),
+                    Kind::Power.unit(),
+                ),
+            );
+            row.set_text(
+                "maximum",
+                &value(power, |s| s.max, Kind::Power.decimals(), Kind::Power.unit()),
+            );
+            row.set_text(
+                "voltage-mean",
+                &value(
+                    voltage,
+                    |s| s.mean,
+                    Kind::Voltage.decimals(),
+                    Kind::Voltage.unit(),
+                ),
+            );
+            row.set_text(
+                "voltage-maximum",
+                &value(
+                    voltage,
+                    |s| s.max,
+                    Kind::Voltage.decimals(),
+                    Kind::Voltage.unit(),
+                ),
+            );
+        }
+    }
+}
+
+/// A column view of the rows, without selection
+fn table_view(rows: &[SensorRow]) -> gtk::ColumnView {
+    let store = gio::ListStore::new::<SensorRow>();
+    store.extend_from_slice(rows);
+    gtk::ColumnView::builder()
+        .model(&gtk::NoSelection::new(Some(store)))
+        .css_classes(["sensor-table"])
+        .build()
+}
+
+/// The table is as tall as its rows, the pane around it does the scrolling
+fn scrolled(view: &gtk::ColumnView) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(view)
+        .build()
+}
+
+/// The Rank column: the marker (a star or a dot, coloured by the classes of the row) and the
+/// firmware ranking
+fn rank_column() -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let marker = gtk::Label::builder().width_chars(1).build();
+        let rank = gtk::Label::builder()
+            .xalign(1.0)
+            .width_chars(3)
+            .css_classes(["numeric"])
+            .build();
+        let item_expression = gtk::PropertyExpression::new(
+            gtk::ListItem::static_type(),
+            None::<gtk::Expression>,
+            "item",
+        );
+        for (property, target, label) in [
+            ("marker", "label", &marker),
+            ("marker-classes", "css-classes", &marker),
+            ("rank", "label", &rank),
+        ] {
+            let _ = gtk::PropertyExpression::new(
+                SensorRow::static_type(),
+                Some(&item_expression),
+                property,
+            )
+            .bind(label, target, Some(item));
+        }
+        let content = gtk::Box::builder()
+            .spacing(6)
+            .halign(gtk::Align::End)
+            .build();
+        content.append(&marker);
+        content.append(&rank);
+        item.set_child(Some(&content));
+    });
+    gtk::ColumnViewColumn::builder()
+        .title("Rank")
+        .factory(&factory)
+        .resizable(true)
+        .build()
+}
+
 /// A column showing one text property of the row, which follows the row's changes.
 /// A value column also has the property that holds the CSS classes of its cell.
 fn text_column(
     title: &str,
     property: &'static str,
     classes: Option<&'static str>,
+    numeric: bool,
 ) -> gtk::ColumnViewColumn {
-    let numeric = classes.is_some();
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(move |_, object| {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {

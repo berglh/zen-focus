@@ -8,29 +8,60 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_ROOT: &str = "/sys/class/hwmon";
 
+/// The kind of a sensor, which gives its unit and how its raw reading is converted
+///
+/// Only [`Kind::ALL`] are found in hwmon. The others describe values from other sources
+/// (cpufreq and the PM table), so one table can show any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Temperature,
+    Fan,
+    /// A clock in MHz. A cpufreq file holds kHz.
+    Frequency,
+    /// Power in W
+    Power,
+    /// Voltage in V
+    Voltage,
 }
 
 impl Kind {
+    /// The kinds found in hwmon, in the order sensors are listed for a chip
+    pub const ALL: [Kind; 2] = [Kind::Temperature, Kind::Fan];
+
     /// The sysfs file name prefix, for example `temp` in `temp1_input`
     fn prefix(self) -> &'static str {
         match self {
             Kind::Temperature => "temp",
+            Kind::Fan => "fan",
+            Kind::Frequency | Kind::Power | Kind::Voltage => "",
         }
     }
 
     /// The divisor that converts the raw sysfs integer to the unit
     fn divisor(self) -> f64 {
         match self {
-            Kind::Temperature => 1000.0,
+            Kind::Temperature | Kind::Frequency => 1000.0,
+            Kind::Fan | Kind::Power | Kind::Voltage => 1.0,
         }
     }
 
     pub fn unit(self) -> &'static str {
         match self {
             Kind::Temperature => "°C",
+            Kind::Fan => "RPM",
+            Kind::Frequency => "MHz",
+            Kind::Power => "W",
+            Kind::Voltage => "V",
+        }
+    }
+
+    /// How many decimals to show for a value of this kind
+    pub fn decimals(self) -> usize {
+        match self {
+            Kind::Temperature => 1,
+            Kind::Fan | Kind::Frequency => 0,
+            Kind::Power => 2,
+            Kind::Voltage => 3,
         }
     }
 }
@@ -79,44 +110,49 @@ pub fn discover(root: &Path) -> Vec<Chip> {
 
 fn read_chip(dir: &Path) -> Option<Chip> {
     let name = fs::read_to_string(dir.join("name")).ok()?.trim().to_owned();
-
-    let kind = Kind::Temperature;
-    let mut inputs: Vec<(u32, String)> = fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let file_name = entry.file_name().into_string().ok()?;
-            let number = input_number(&file_name, kind)?;
-            Some((number, file_name))
-        })
-        .collect();
-    inputs.sort_by_key(|(number, _)| *number);
-
-    let sensors = inputs
-        .into_iter()
-        .map(|(number, file_name)| {
+    let mut sensors = Vec::new();
+    for kind in Kind::ALL {
+        let mut inputs: Vec<(u32, String)> = fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let file_name = entry.file_name().into_string().ok()?;
+                let number = input_number(&file_name, kind)?;
+                Some((number, file_name))
+            })
+            .collect();
+        inputs.sort_by_key(|(number, _)| *number);
+        sensors.extend(inputs.into_iter().filter_map(|(number, file_name)| {
+            let input = dir.join(file_name);
+            // A sensor that returns an error when read (asusec `temp2`: ENODATA) is skipped
+            let first = fs::read(&input).ok()?;
+            // A fan that reads 0 RPM has nothing connected to it (or is not running)
+            if kind == Kind::Fan && parse_reading(&first, kind) == Some(0.0) {
+                return None;
+            }
             let label = fs::read_to_string(dir.join(format!("{}{number}_label", kind.prefix())))
                 .map(|label| label.trim().to_owned())
-                .unwrap_or_else(|_| format!("{}{number}", kind.prefix()));
-            let limit = fs::read(dir.join(format!("{}{number}_crit", kind.prefix())))
                 .ok()
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| format!("{}{number}", kind.prefix()));
+            let limit = (kind == Kind::Temperature)
+                .then(|| fs::read(dir.join(format!("{}{number}_crit", kind.prefix()))).ok())
+                .flatten()
                 .and_then(|bytes| parse_reading(&bytes, kind));
-            Sensor {
+            Some(Sensor {
                 label,
                 kind,
-                input: dir.join(file_name),
+                input,
                 limit,
-            }
-        })
-        .collect();
-
+            })
+        }));
+    }
     Some(Chip {
         name,
         dir: dir.to_owned(),
         sensors,
     })
 }
-
 /// The sensor number in a file name such as `temp3_input`
 fn input_number(file_name: &str, kind: Kind) -> Option<u32> {
     file_name
@@ -224,6 +260,37 @@ mod tests {
         assert_eq!(labels, ["Tctl", "temp3", "Tccd2"]);
     }
 
+    #[test]
+    fn finds_fans_and_skips_stopped_fans_and_unreadable_sensors() {
+        let root = FakeRoot::new("fans");
+        root.add_chip(
+            "hwmon0",
+            "nct6798",
+            &[
+                ("fan1", None, "0"),
+                ("fan2", None, "1024"),
+                ("temp1", Some("SYSTIN"), "45000"),
+            ],
+        );
+        // A directory cannot be read as a file, like a sensor that returns ENODATA
+        root.write("hwmon0/temp2_input/unreadable", "");
+        root.write("hwmon0/temp2_label", "T_Sensor\n");
+        let chips = discover(root.path());
+        let sensors: Vec<(&str, Kind)> = chips[0]
+            .sensors
+            .iter()
+            .map(|sensor| (sensor.label.as_str(), sensor.kind))
+            .collect();
+        assert_eq!(
+            sensors,
+            [("SYSTIN", Kind::Temperature), ("fan2", Kind::Fan)]
+        );
+    }
+    #[test]
+    fn parses_rpm() {
+        assert_eq!(parse_reading(b"2253\n", Kind::Fan), Some(2253.0));
+        assert_eq!(Kind::Fan.unit(), "RPM");
+    }
     #[test]
     fn missing_root_gives_no_chips() {
         assert!(discover(Path::new("/nonexistent/zenf")).is_empty());
