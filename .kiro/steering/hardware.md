@@ -18,6 +18,9 @@ fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
 - `smn` needs a write before a read; do not use it. Get the CCD count from `k10temp` or CPUID instead.
 - Vermeer (`0x00380805`, 2288 bytes): the thermal limit is at offset `0x010` (90.0 °C on the 5950X). The full offset
   table and the 2026-12-25 findings are in `docs/PLAN.md` §3. Values are little-endian `f32`; reject implausible values.
+- SoC and fabric (Vermeer): power `0x064`, SoC target `0x0B0`, measured `0x0B4`, FCLK `0x0C0`, UCLK `0x0C8`, MEMCLK `0x0CC`,
+  VDDM `0x220`, VDDP `0x224`, VDDG IOD `0x228`, VDDG CCD `0x22C`. VDDM, UCLK and MEMCLK are not independently verified.
+  There is no DRAM or VDD IO voltage in the table.
 - Per-core slot `i` is `core_id` `i`. `0x430` is the effective clock (matches the kernel's `cpuinfo_avg_freq`, near 0
   when idle); `0x3F0` is the requested clock, not the real one. Do not label `0x3F0` as "frequency".
 - Each value covers about 1 ms. A reader that samples once per interval shows noise at idle; average several reads.
@@ -29,7 +32,8 @@ fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
 
 ## Board sensors (hwmon)
 - Match by chip name and label, case-insensitive, never by board. A label containing "coolant" is an AIO; show its chip's
-  pump and fan speeds with it. `asusec` has the `VRM` temperature; `nct67xx` has the system fans.
+  pump and fan speeds with it. `asusec` has the VRM and chipset temperatures and fans (labels containing
+  `VRM` or `Chipset`); it stays on the sampling interval despite its fans. `nct67xx` has the system fans.
 - Some sensors return an error on read (asusec `temp2`: ENODATA). Skip them at discovery. Hide fans that read 0 RPM.
 
 ## Privileged SMU commands (5950X, SMU 56.76.0; Phase 7 only, through `zenf-helper`)
@@ -41,3 +45,10 @@ fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
 ## CPU information
 `cpuinfo/` reads `/proc/cpuinfo` and `/sys/devices/system/cpu` (caches, cpufreq, boost). The codename comes from the AMD
 family and model table in `architecture.rs`; an unknown model gets no codename row.
+
+## 1-Wire air sensor (development aid)
+
+- A DS18B20 (family `0x28`) on a passive serial adapter (Prolific `067b:2303`), off by default (`air-sensor` setting).
+  One sensor on the bus; the app never probes serial ports on its own.
+- The user gets access with a udev `uaccess` rule (`/etc/udev/rules.d/70-zenf-1wire.rules`), not the `dialout` group.
+- The port is locked with `flock`, as `pydigitemp` does. A reading takes about 0.8 s and is taken at most every 5 s.

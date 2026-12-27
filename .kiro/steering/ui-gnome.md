@@ -31,7 +31,8 @@ Ubuntu's patches to it do not change styling. Build widgets the way it does:
   gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html
 - To recolour an accent widget, re-point `--accent-bg-color` and `--accent-color` (see `.accent-blue`, like `.blue` in
   Settings). Do not set fixed colours on buttons.
-- Retired rules go to the "Unused, kept for review" comment at the bottom of the file, not deleted.
+- Delete retired rules; git keeps the history. Order the sections as the app does: window, sidebar, then each pane in
+  sidebar order.
 - Check every visual change in both the light and the dark style.
 
 ## Text

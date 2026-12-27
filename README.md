@@ -62,11 +62,14 @@ The Settings pane keeps each description to one short line. The details are here
 |---|---|
 | Appearance | Follow System, Light or Dark. Opens a list to choose from. |
 | Sampling interval | How often the sensors are read (0.1 to 10 s). Current, min and max follow every sample, so short spikes are caught. The mean is updated at most once a second. Reading is cheap: under 0.005% of a core at 0.1 s. |
+| Fan and pump polling interval | How often a chip with fan or pump speeds is read (1 to 30 s, default 5 s). It applies to the whole chip, so the coolant temperature of an AIO follows it. The VRM and chipset sensors of `asusec` are cheap to read and follow the sampling interval. On the ASUS X570-I the `nct6798` driver re-reads the whole chip for about 69 ms of CPU per refresh, which is about 3.4% of a core at 1 or 2 s, 1.4% at 5 s and 0.7% at 10 s (measured). Other tools such as psensor pay the same. |
 | Display refresh interval | How often the tables are redrawn (0.1 to 10 s). Drawing is the main cost of the app: about 0.7 ms of CPU per redraw, roughly 0.1% of a core at 1 s and 0.8% at 0.1 s. Nothing is drawn while the window is hidden. |
 | Run in background | Closing the window hides it and the app keeps running in the system tray. Without a tray host, closing quits. |
 | Colour temperatures | Colours each temperature by how close it is to the thermal limit: yellow within 20 °C, orange within 10 °C, red within 5 °C. Values below the cool threshold are light blue. |
 | Cool below | The temperature under which values are light blue (default 45 °C). |
 | CPU thermal limit | 0 reads the limit from the CPU. A chip's own `tempN_crit` is used when it has one. For the CPU, `k10temp` has none, so the limit comes from the `ryzen_smu` PM table, for the table versions this app knows (Vermeer, 90 °C on a 5950X). Set a value here to use your own, for example on a CPU whose table is not known yet. |
+| Ambient air sensor | Development aid, off by default. Reads one DS18B20 on a serial 1-Wire adapter every 5 s, or at the sampling interval if that is slower, and adds an Air table to Temperatures. Your user needs access to the port, for example through a udev `uaccess` rule. |
+| Serial port | The device path of the 1-Wire adapter, saved with the apply button. The default is the `/dev/serial/by-id` path of a Prolific PL2303. |
 
 A help page in the app is a possible later addition.
 
