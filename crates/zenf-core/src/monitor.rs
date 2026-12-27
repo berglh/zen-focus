@@ -23,6 +23,11 @@ use crate::smu::{self, CoreMetric, Metric};
 use crate::stats::Stats;
 
 const MIN_INTERVAL: Duration = Duration::from_millis(50);
+/// How often a device with a fan or pump (an RPM sensor) is read, until the app sets it. Reading
+/// a Super I/O chip such as the `nct6798` makes the driver re-read the whole chip, which cost
+/// about 69 ms of CPU per refresh on an ASUS board (see `performance.md`), and fan speeds
+/// change slowly. The app lets the user choose it (the `fan-interval` setting).
+pub const DEFAULT_FAN_INTERVAL: Duration = Duration::from_secs(5);
 /// The SMU table is refreshed by the driver on every read, so it is sampled no faster than this
 const SMU_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -114,6 +119,15 @@ struct Device {
     stats: Mutex<Vec<Option<Stats>>>,
 }
 
+impl Device {
+    /// The time between reads of this device: the sampling interval, or for a device with a
+    /// fan the fan interval when that is slower
+    fn interval(&self, sampling: Duration, fan: Duration) -> Duration {
+        let has_fan = self.chip.sensors.iter().any(|s| s.kind == Kind::Fan);
+        if has_fan { sampling.max(fan) } else { sampling }
+    }
+}
+
 /// The SMU PM table as a device with its own reader thread
 struct SmuDevice {
     root: PathBuf,
@@ -125,6 +139,7 @@ struct SmuDevice {
 
 struct Shared {
     interval_ms: AtomicU64,
+    fan_interval_ms: AtomicU64,
     mean_interval: Duration,
     reset_epoch: AtomicU64,
     stop: AtomicBool,
@@ -229,6 +244,7 @@ impl Monitor {
             .map(Arc::new);
         let shared = Arc::new(Shared {
             interval_ms: AtomicU64::new(interval_ms(interval)),
+            fan_interval_ms: AtomicU64::new(interval_ms(DEFAULT_FAN_INTERVAL)),
             mean_interval,
             reset_epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -382,6 +398,15 @@ impl Monitor {
         })
     }
 
+    /// Set how often devices with a fan or pump are read. A device is read at the slower of
+    /// this and the sampling interval.
+    pub fn set_fan_interval(&self, interval: Duration) {
+        self.shared
+            .fan_interval_ms
+            .store(interval_ms(interval), Ordering::Relaxed);
+        self.wake_readers();
+    }
+
     pub fn set_interval(&self, interval: Duration) {
         self.shared
             .interval_ms
@@ -514,8 +539,13 @@ fn read_loop(device: &Device, shared: &Shared) {
             });
         }
         publisher.publish(&device.stats, shared, &readings, started);
-        let interval = Duration::from_millis(shared.interval_ms.load(Ordering::Relaxed));
-        thread::park_timeout(interval.saturating_sub(started.elapsed()));
+        let sampling = Duration::from_millis(shared.interval_ms.load(Ordering::Relaxed));
+        let fan = Duration::from_millis(shared.fan_interval_ms.load(Ordering::Relaxed));
+        thread::park_timeout(
+            device
+                .interval(sampling, fan)
+                .saturating_sub(started.elapsed()),
+        );
     }
 }
 
@@ -563,6 +593,31 @@ mod tests {
         assert_eq!(devices[0].group, Group::Cpu);
         assert_eq!(devices[0].sensors[0].label, "Tctl");
         assert_eq!(devices[0].sensors[0].unit, "°C");
+    }
+
+    #[test]
+    fn a_device_with_a_fan_is_read_at_the_fan_interval() {
+        let root = FakeRoot::new("fan-interval");
+        root.add_chip("hwmon0", "nct6798", &[("fan2", None, "1024")]);
+        root.add_chip("hwmon1", "k10temp", &[("temp1", Some("Tctl"), "54625")]);
+        let monitor = Monitor::start(root.path(), Duration::from_millis(100));
+        let by_group = |group| {
+            monitor
+                .devices
+                .iter()
+                .find(|device| device.group == group)
+                .unwrap()
+        };
+        let sampling = Duration::from_millis(100);
+        let fan = Duration::from_secs(5);
+        assert_eq!(by_group(Group::Fans).interval(sampling, fan), fan);
+        assert_eq!(by_group(Group::Cpu).interval(sampling, fan), sampling);
+        // A sampling interval slower than the fan interval is kept
+        let slow = Duration::from_secs(10);
+        assert_eq!(by_group(Group::Fans).interval(slow, fan), slow);
+        // The fan interval can be as fast as the sampling interval allows
+        let one = Duration::from_secs(1);
+        assert_eq!(by_group(Group::Fans).interval(sampling, one), one);
     }
 
     #[test]

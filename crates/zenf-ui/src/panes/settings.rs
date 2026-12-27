@@ -55,6 +55,29 @@ impl Settings {
             .bind(settings_key::REFRESH_INTERVAL, &refresh_seconds, "value")
             .build();
 
+        let fan_adjustment = gtk::Adjustment::new(
+            config.settings.double(settings_key::FAN_INTERVAL),
+            1.0,
+            30.0,
+            1.0,
+            5.0,
+            0.0,
+        );
+        let fan_seconds = adw::SpinRow::builder()
+            .title("Fan and pump polling interval")
+            .subtitle(
+                "How often chips with fan or pump speeds are read in seconds, reads can be slow",
+            )
+            .digits(0)
+            .snap_to_ticks(true)
+            .can_focus(true)
+            .selectable(false)
+            .adjustment(&fan_adjustment)
+            .build();
+        config
+            .settings
+            .bind(settings_key::FAN_INTERVAL, &fan_seconds, "value")
+            .build();
         let run_in_background = adw::SwitchRow::builder()
             .title("Run in background")
             .subtitle("Keep running in the system tray when the window is closed")
@@ -174,6 +197,7 @@ impl Settings {
         preferences_group.add(&appearance_row);
         preferences_group.add(&interval_seconds);
         preferences_group.add(&refresh_seconds);
+        preferences_group.add(&fan_seconds);
         preferences_group.add(&run_in_background);
         let preferences_page = adw::PreferencesPage::new();
         preferences_page.add(&preferences_group);

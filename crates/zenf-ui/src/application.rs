@@ -93,6 +93,15 @@ fn build_ui(app: &adw::Application) {
         Path::new(cores::CPU_DIR),
         Duration::from_secs_f64(config.settings.double(settings_key::INTERVAL)),
     ));
+    monitor.set_fan_interval(fan_interval(&config.settings));
+    config.settings.connect_changed(
+        Some(settings_key::FAN_INTERVAL),
+        glib::clone!(
+            #[strong]
+            monitor,
+            move |settings, _| monitor.set_fan_interval(fan_interval(settings))
+        ),
+    );
     config.settings.connect_changed(
         Some(settings_key::INTERVAL),
         glib::clone!(
@@ -149,6 +158,11 @@ fn build_ui(app: &adw::Application) {
     });
 
     window.present();
+}
+
+/// The fan interval setting, in whole seconds
+fn fan_interval(settings: &gio::Settings) -> Duration {
+    Duration::from_secs_f64(settings.double(settings_key::FAN_INTERVAL).round())
 }
 
 /// Actions shared by the tray menu, the app menu and keyboard shortcuts
