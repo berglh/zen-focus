@@ -160,6 +160,41 @@ impl Settings {
         colour_group.add(&colour_temperatures);
         colour_group.add(&cool_below);
         colour_group.add(&thermal_limit);
+        let air_sensor = adw::SwitchRow::builder()
+            .title("Ambient air sensor")
+            .subtitle("Read a DS18B20 1-Wire sensor on a serial port")
+            .build();
+        config
+            .settings
+            .bind(settings_key::AIR_SENSOR, &air_sensor, "active")
+            .build();
+        // Saved with the apply button, so a half-typed path is never opened
+        let air_port = adw::EntryRow::builder().title("Serial port").build();
+        air_port.set_text(&config.settings.string(settings_key::AIR_SENSOR_PORT));
+        air_port.set_show_apply_button(true);
+        air_port.connect_apply(glib::clone!(
+            #[strong]
+            config,
+            move |row| {
+                if let Err(error) = config
+                    .settings
+                    .set_string(settings_key::AIR_SENSOR_PORT, &row.text())
+                {
+                    eprintln!("Could not save the serial port: {error}");
+                }
+            }
+        ));
+        air_sensor
+            .bind_property("active", &air_port, "sensitive")
+            .sync_create()
+            .build();
+
+        let development_group = adw::PreferencesGroup::builder()
+            .title("Development")
+            .build();
+        development_group.add(&air_sensor);
+        development_group.add(&air_port);
+
         // Opens the Appearance page, like the Alert Sound row of GNOME Settings (a CcListRow:
         // the current value, then an arrow)
         let appearance_value = gtk::Label::builder()
@@ -202,6 +237,7 @@ impl Settings {
         let preferences_page = adw::PreferencesPage::new();
         preferences_page.add(&preferences_group);
         preferences_page.add(&colour_group);
+        preferences_page.add(&development_group);
 
         let scrolled_window = gtk::ScrolledWindow::builder()
             .vexpand(true)

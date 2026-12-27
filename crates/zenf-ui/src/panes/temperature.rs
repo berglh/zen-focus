@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use zenf_core::monitor::{Group, Monitor};
+use zenf_core::hwmon::Kind;
+use zenf_core::monitor::{Group, Monitor, SensorInfo};
 use zenf_core::smu;
 
 use super::Pane;
@@ -49,6 +50,9 @@ impl Temperature {
             tables.push((index, table, is_cpu));
         }
 
+        let air = AirTable::new();
+        page.add(&air.group);
+
         let scrolled_window = gtk::ScrolledWindow::builder()
             .vexpand(true)
             .child(&page)
@@ -59,6 +63,7 @@ impl Temperature {
         let refresher = Rc::new(Refresher {
             monitor,
             tables,
+            air,
             settings: config.settings.clone(),
             source: RefCell::new(None),
         });
@@ -100,11 +105,59 @@ impl Temperature {
     }
 }
 
+/// The table of the 1-Wire air sensor, shown only while the sensor is turned on. It has no
+/// temperature colours, which are about thermal limits.
+struct AirTable {
+    group: adw::PreferencesGroup,
+    expander: adw::ExpanderRow,
+    table: SensorTable,
+}
+
+impl AirTable {
+    fn new() -> Self {
+        let table = SensorTable::new(
+            &[SensorInfo {
+                label: "Ambient".to_owned(),
+                kind: Kind::Temperature,
+                unit: Kind::Temperature.unit(),
+                limit: None,
+            }],
+            None,
+        );
+        // The subtitle can hold an error message, which is not markup
+        let expander = adw::ExpanderRow::builder()
+            .title("Air")
+            .use_markup(false)
+            .expanded(true)
+            .build();
+        expander.set_css_classes(&["expander"]);
+        expander.add_row(table.widget());
+        let group = adw::PreferencesGroup::builder().visible(false).build();
+        group.add(&expander);
+        Self {
+            group,
+            expander,
+            table,
+        }
+    }
+
+    fn update(&self, monitor: &Monitor) {
+        let reading = monitor.air_reading();
+        self.group.set_visible(reading.is_some());
+        if let Some(reading) = reading {
+            self.expander
+                .set_subtitle(reading.error.as_deref().unwrap_or("DS18B20 on 1-Wire"));
+            self.table.update(&[reading.stats], None);
+        }
+    }
+}
+
 /// Refreshes the tables from the monitor on a timer
 struct Refresher {
     monitor: Arc<Monitor>,
     /// The device number, its table and whether it is the CPU (which uses the CPU limit setting)
     tables: Vec<(usize, SensorTable, bool)>,
+    air: AirTable,
     settings: gio::Settings,
     source: RefCell<Option<glib::SourceId>>,
 }
@@ -121,6 +174,7 @@ impl Refresher {
             });
             table.update(&self.monitor.snapshot(*device), colouring);
         }
+        self.air.update(&self.monitor);
     }
 
     fn start(self: &Rc<Self>) {

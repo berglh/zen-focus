@@ -13,12 +13,13 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use crate::cores::{self, Core};
 use crate::hwmon::{self, Chip, Kind, Sensor};
+use crate::onewire::Thermometer;
 use crate::smu::{self, CoreMetric, Metric};
 use crate::stats::Stats;
 
@@ -30,6 +31,10 @@ const MIN_INTERVAL: Duration = Duration::from_millis(50);
 pub const DEFAULT_FAN_INTERVAL: Duration = Duration::from_secs(5);
 /// The SMU table is refreshed by the driver on every read, so it is sampled no faster than this
 const SMU_MIN_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The air sensor is read no more often than this: a measurement takes 0.8 s and air
+/// temperature changes slowly
+const AIR_MIN_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The minimum time between samples added to the mean. The current value, minimum and
 /// maximum follow the sampling interval, which can be faster.
@@ -137,6 +142,29 @@ struct SmuDevice {
     stats: Mutex<Vec<Option<Stats>>>,
 }
 
+/// The 1-Wire air temperature sensor. It has no thread and opens nothing until
+/// [`Monitor::set_air_sensor`] gives it a serial port.
+struct AirDevice {
+    state: Mutex<AirState>,
+    /// One entry, for the one sensor
+    stats: Mutex<Vec<Option<Stats>>>,
+}
+
+#[derive(Default)]
+struct AirState {
+    port: Option<PathBuf>,
+    /// Why the last reading failed
+    error: Option<String>,
+}
+
+/// What the air sensor shows
+#[derive(Clone, Debug)]
+pub struct AirReading {
+    /// `None` before the first reading and while the sensor fails
+    pub stats: Option<Stats>,
+    pub error: Option<String>,
+}
+
 struct Shared {
     interval_ms: AtomicU64,
     fan_interval_ms: AtomicU64,
@@ -161,6 +189,8 @@ pub struct Monitor {
     kernel_clocks: Option<Arc<Device>>,
     smu: Option<Arc<SmuDevice>>,
     smu_status: smu::Status,
+    air: Arc<AirDevice>,
+    air_thread: OnceLock<Thread>,
     shared: Arc<Shared>,
     threads: Vec<Thread>,
 }
@@ -292,6 +322,11 @@ impl Monitor {
             kernel_clocks,
             smu,
             smu_status,
+            air: Arc::new(AirDevice {
+                state: Mutex::default(),
+                stats: Mutex::new(vec![None]),
+            }),
+            air_thread: OnceLock::new(),
             shared,
             threads,
         }
@@ -414,6 +449,63 @@ impl Monitor {
         self.wake_readers();
     }
 
+    /// Read the DS18B20 air sensor on this serial port, or stop reading it with `None`.
+    /// A change of port restarts its statistics.
+    pub fn set_air_sensor(&self, port: Option<PathBuf>) {
+        {
+            let mut state = self
+                .air
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if state.port == port {
+                return;
+            }
+            *state = AirState { port, error: None };
+            *self
+                .air
+                .stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = vec![None];
+            if state.port.is_some() {
+                self.air_thread.get_or_init(|| {
+                    let air = Arc::clone(&self.air);
+                    let shared = Arc::clone(&self.shared);
+                    thread::Builder::new()
+                        .name("zenf-air".to_owned())
+                        .spawn(move || air_loop(&air, &shared))
+                        .expect("failed to spawn the air sensor thread")
+                        .thread()
+                        .clone()
+                });
+            }
+        }
+        self.wake_readers();
+    }
+
+    /// The air sensor, or `None` when it is turned off
+    pub fn air_reading(&self) -> Option<AirReading> {
+        let state = self
+            .air
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.port.as_ref()?;
+        let stats = self
+            .air
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Some(AirReading {
+            stats: stats
+                .first()
+                .copied()
+                .flatten()
+                .filter(|_| state.error.is_none()),
+            error: state.error.clone(),
+        })
+    }
+
     /// Restart the minimum, maximum and mean of every sensor from its next reading
     pub fn reset(&self) {
         self.shared.reset_epoch.fetch_add(1, Ordering::Release);
@@ -421,7 +513,7 @@ impl Monitor {
     }
 
     fn wake_readers(&self) {
-        for thread in &self.threads {
+        for thread in self.threads.iter().chain(self.air_thread.get()) {
             thread.unpark();
         }
     }
@@ -564,6 +656,56 @@ fn smu_loop(device: &SmuDevice, shared: &Shared) {
     }
 }
 
+fn air_loop(device: &AirDevice, shared: &Shared) {
+    // Kept open between readings, and reopened after an error, so that it comes back after
+    // the adapter is unplugged
+    let mut sensor: Option<(PathBuf, Thermometer)> = None;
+    let mut publisher = Publisher::new(shared);
+    while !shared.stop.load(Ordering::Acquire) {
+        let started = Instant::now();
+        let port = device
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .port
+            .clone();
+        // Close a port that is no longer wanted, which releases its lock
+        if sensor.as_ref().map(|(open, _)| open) != port.as_ref() {
+            sensor = None;
+        }
+        let Some(port) = port else {
+            thread::park();
+            continue;
+        };
+        let reading = match sensor.take() {
+            Some(open) => Ok(open),
+            None => Thermometer::open(&port).map(|thermometer| (port.clone(), thermometer)),
+        }
+        .and_then(|mut open| {
+            let value = open.1.read()?;
+            sensor = Some(open);
+            Ok(value)
+        });
+        {
+            let mut state = device.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // The setting changed during the reading, which now belongs to nothing
+            if state.port.as_ref() != Some(&port) {
+                continue;
+            }
+            match reading {
+                Ok(value) => {
+                    state.error = None;
+                    publisher.publish(&device.stats, shared, &[Some(value)], started);
+                }
+                Err(error) => state.error = Some(error.to_string()),
+            }
+        }
+        let interval =
+            Duration::from_millis(shared.interval_ms.load(Ordering::Relaxed)).max(AIR_MIN_INTERVAL);
+        thread::park_timeout(interval.saturating_sub(started.elapsed()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -593,6 +735,22 @@ mod tests {
         assert_eq!(devices[0].group, Group::Cpu);
         assert_eq!(devices[0].sensors[0].label, "Tctl");
         assert_eq!(devices[0].sensors[0].unit, "°C");
+    }
+
+    #[test]
+    fn the_air_sensor_is_off_until_it_has_a_port() {
+        let root = FakeRoot::new("air-sensor");
+        let monitor = Monitor::start(root.path(), Duration::from_millis(100));
+        assert!(monitor.air_reading().is_none());
+
+        monitor.set_air_sensor(Some(root.path().join("no-such-port")));
+        wait_for("the port error", || {
+            monitor.air_reading().and_then(|air| air.error).is_some()
+        });
+        assert!(monitor.air_reading().unwrap().stats.is_none());
+
+        monitor.set_air_sensor(None);
+        assert!(monitor.air_reading().is_none());
     }
 
     #[test]

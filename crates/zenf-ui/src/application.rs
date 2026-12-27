@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,6 +102,17 @@ fn build_ui(app: &adw::Application) {
             move |settings, _| monitor.set_fan_interval(fan_interval(settings))
         ),
     );
+    for key in [settings_key::AIR_SENSOR, settings_key::AIR_SENSOR_PORT] {
+        config.settings.connect_changed(
+            Some(key),
+            glib::clone!(
+                #[strong]
+                monitor,
+                move |settings, _| monitor.set_air_sensor(air_sensor_port(settings))
+            ),
+        );
+    }
+    monitor.set_air_sensor(air_sensor_port(&config.settings));
     config.settings.connect_changed(
         Some(settings_key::INTERVAL),
         glib::clone!(
@@ -163,6 +174,13 @@ fn build_ui(app: &adw::Application) {
 /// The fan interval setting, in whole seconds
 fn fan_interval(settings: &gio::Settings) -> Duration {
     Duration::from_secs_f64(settings.double(settings_key::FAN_INTERVAL).round())
+}
+
+/// The serial port of the air sensor, when the sensor is turned on
+fn air_sensor_port(settings: &gio::Settings) -> Option<PathBuf> {
+    settings
+        .boolean(settings_key::AIR_SENSOR)
+        .then(|| PathBuf::from(settings.string(settings_key::AIR_SENSOR_PORT).as_str()))
 }
 
 /// Actions shared by the tray menu, the app menu and keyboard shortcuts

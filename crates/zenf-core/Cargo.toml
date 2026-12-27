@@ -8,3 +8,4 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+rustix = { version = "1.1", features = ["fs", "termios"] }

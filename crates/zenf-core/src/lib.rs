@@ -4,6 +4,7 @@ pub mod cores;
 pub mod cpuinfo;
 pub mod hwmon;
 pub mod monitor;
+mod onewire;
 pub mod smu;
 pub mod stats;
 pub mod thermal;
