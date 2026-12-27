@@ -220,7 +220,7 @@ impl SensorTable {
         }
         headers.push(gtk::Align::Start);
         if show_state {
-            headers.push(gtk::Align::Start);
+            headers.push(gtk::Align::Center);
         }
         for (title, (text, classes)) in ["Current", "Min", "Mean", "Max"]
             .into_iter()
@@ -442,7 +442,7 @@ fn state_column() -> gtk::ColumnViewColumn {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let image = gtk::Image::builder().halign(gtk::Align::Start).build();
+        let image = gtk::Image::new();
         let item_expression = gtk::PropertyExpression::new(
             gtk::ListItem::static_type(),
             None::<gtk::Expression>,
