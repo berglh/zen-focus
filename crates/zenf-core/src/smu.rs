@@ -22,6 +22,18 @@ pub enum Metric {
     Tdc,
     EdcLimit,
     Edc,
+    SocPower,
+    /// The SoC voltage the firmware asks for
+    SocVoltageSet,
+    /// The SoC voltage as measured
+    SocVoltage,
+    VddgIod,
+    VddgCcd,
+    Vddp,
+    Vddm,
+    Fclk,
+    Uclk,
+    Memclk,
 }
 
 impl Metric {
@@ -33,13 +45,38 @@ impl Metric {
             Metric::Tdc => "TDC",
             Metric::EdcLimit => "EDC limit",
             Metric::Edc => "EDC",
+            Metric::SocPower => "SOC power",
+            Metric::SocVoltageSet => "SOC request",
+            Metric::SocVoltage => "SOC actual",
+            Metric::VddgIod => "VDDG IOD",
+            Metric::VddgCcd => "VDDG CCD",
+            Metric::Vddp => "VDDP",
+            Metric::Vddm => "VDDM",
+            Metric::Fclk => "FCLK",
+            Metric::Uclk => "UCLK",
+            Metric::Memclk => "MEMCLK",
         }
     }
 
     pub fn unit(self) -> &'static str {
         match self {
-            Metric::PptLimit | Metric::Ppt => "W",
+            Metric::PptLimit | Metric::Ppt | Metric::SocPower => "W",
             Metric::TdcLimit | Metric::Tdc | Metric::EdcLimit | Metric::Edc => "A",
+            Metric::SocVoltageSet
+            | Metric::SocVoltage
+            | Metric::VddgIod
+            | Metric::VddgCcd
+            | Metric::Vddp
+            | Metric::Vddm => "V",
+            Metric::Fclk | Metric::Uclk | Metric::Memclk => "MHz",
+        }
+    }
+    /// How many decimals to show for a value of this metric
+    pub fn decimals(self) -> usize {
+        match self.unit() {
+            "V" => Kind::Voltage.decimals(),
+            "MHz" => Kind::Frequency.decimals(),
+            _ => 1,
         }
     }
 }
@@ -82,7 +119,9 @@ impl CoreMetric {
 }
 
 /// Where the metrics are in the PM table of one table version. Layouts are derived from our
-/// own idle and load dumps (see the plan); other projects' offset tables are not used.
+/// own idle and load dumps (see the plan). The SoC, VDDG, VDDP, VDDM and clock offsets were
+/// found with the `ryzen_monitor` project's table and then checked on the 5950X (see the
+/// plan). No code from it is used.
 ///
 /// The EDC field (`0x024`) is the limit most of the time, so it is not shown as it is: see
 /// [`edc_estimate`].
@@ -114,6 +153,16 @@ const VERMEER: Layout = Layout {
         (Metric::Tdc, 0x00C),
         (Metric::EdcLimit, 0x020),
         (Metric::Edc, 0x024),
+        (Metric::SocPower, 0x064),
+        (Metric::SocVoltageSet, 0x0B0),
+        (Metric::SocVoltage, 0x0B4),
+        (Metric::VddgIod, 0x228),
+        (Metric::VddgCcd, 0x22C),
+        (Metric::Vddp, 0x224),
+        (Metric::Vddm, 0x220),
+        (Metric::Fclk, 0x0C0),
+        (Metric::Uclk, 0x0C8),
+        (Metric::Memclk, 0x0CC),
     ],
     core_fields: &[
         (CoreMetric::Clock, 0x430),
@@ -382,6 +431,16 @@ mod tests {
             (0x00C, 11.5),
             (0x020, 120.0),
             (0x024, 118.0),
+            (0x064, 19.0),
+            (0x0B0, 1.1),
+            (0x0B4, 1.08),
+            (0x228, 1.05),
+            (0x22C, 1.0),
+            (0x224, 0.95),
+            (0x220, 0.95),
+            (0x0C0, 1867.0),
+            (0x0C8, 1867.0),
+            (0x0CC, 1867.0),
         ] {
             table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -400,7 +459,7 @@ mod tests {
     fn parses_the_vermeer_fields() {
         let values = parse_table(&vermeer_table(), VERMEER.fields);
         assert_eq!(
-            values,
+            values[..6],
             [
                 Some(180.0),
                 Some(42.5),
@@ -467,7 +526,7 @@ mod tests {
         assert!((values[index(CoreMetric::Voltage, 7)].unwrap() - 1.35).abs() < 1e-4);
         assert_eq!(values[index(CoreMetric::Voltage, 8)], None);
         assert_eq!(VERMEER.core_index(CoreMetric::Clock, 16), None);
-        assert_eq!(VERMEER.value_count(), 6 + 48);
+        assert_eq!(VERMEER.value_count(), VERMEER.fields.len() + 48);
     }
 
     #[test]
@@ -498,6 +557,30 @@ mod tests {
         let dir = fake_driver("smu-edc-floor", 0x0038_0805, 2288, table);
         let sample = Reader::open(dir.path(), &VERMEER, 16).unwrap().sample();
         assert_eq!(sample[5], Some(30.0));
+    }
+
+    #[test]
+    fn a_sample_has_the_voltages_and_clocks() {
+        let dir = fake_driver("smu-voltages", 0x0038_0805, 2288, vermeer_table());
+        let sample = Reader::open(dir.path(), &VERMEER, 16).unwrap().sample();
+        let value = |wanted| {
+            let index = VERMEER.fields.iter().position(|(m, _)| *m == wanted);
+            sample[index.unwrap()].unwrap()
+        };
+        for (metric, expected) in [
+            (Metric::SocPower, 19.0),
+            (Metric::SocVoltageSet, 1.1),
+            (Metric::SocVoltage, 1.08),
+            (Metric::VddgIod, 1.05),
+            (Metric::VddgCcd, 1.0),
+            (Metric::Vddp, 0.95),
+            (Metric::Vddm, 0.95),
+            (Metric::Fclk, 1867.0),
+            (Metric::Uclk, 1867.0),
+            (Metric::Memclk, 1867.0),
+        ] {
+            assert!((value(metric) - expected).abs() < 1e-3, "{metric:?}");
+        }
     }
 
     #[test]

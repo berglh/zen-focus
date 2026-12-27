@@ -18,10 +18,12 @@ use crate::sensor_table::SensorTable;
 /// The PM table reports a limit of 4096 when the BIOS sets none
 const NO_LIMIT_FROM: f64 = 4096.0;
 
-/// Mouse-over descriptions of the PPT, TDC and EDC rows, in that order
-const ROW_DESCRIPTIONS: [&str; 3] = [
+/// Mouse-over descriptions of the SOC, PPT, TDC and EDC rows, in that order
+const ROW_DESCRIPTIONS: [&str; 4] = [
+    "The power drawn by the SOC, which on this CPU is the I/O die: the memory controller, \
+     Infinity Fabric and I/O. It counts against the PPT.",
     "Package Power Tracking: the most power the CPU package may draw, in watts. It includes \
-     the cores and the SoC.",
+     the cores and the SOC.",
     "Thermal Design Current: the most current the voltage regulators may deliver continuously, \
      in amps.",
     "Electrical Design Current: the most current the voltage regulators may deliver in short \
@@ -43,12 +45,15 @@ impl Power {
         let page = adw::PreferencesPage::new();
         let mut core_tables = Vec::new();
         let mut limit_rows = Vec::new();
+        let mut readouts = Vec::new();
         // The package power comes first
         if let Status::Supported(layout) = monitor.smu_status() {
-            let (group, rows) = package_group(layout.name);
+            let (group, rows, values) = package_group(layout.name);
             page.add(&group);
             limit_rows = rows;
+            readouts = values;
         }
+
         if let Some(source) = monitor.clock_source() {
             let subtitle = match (source, monitor.smu_status()) {
                 (ClockSource::Smu, Status::Supported(layout)) => {
@@ -109,7 +114,14 @@ impl Power {
             .vexpand(true)
             .child(&page)
             .build();
-        connect_refresh(&scrolled_window, config, monitor, limit_rows, core_tables);
+        connect_refresh(
+            &scrolled_window,
+            config,
+            monitor,
+            limit_rows,
+            readouts,
+            core_tables,
+        );
         Self { scrolled_window }
     }
 
@@ -129,8 +141,9 @@ const CLOCK_DESCRIPTION_SMU: &str = "The clock of each physical core. This is th
 const CLOCK_DESCRIPTION_KERNEL: &str = "The clock of each physical core, as the kernel reports it (cpuinfo_avg_freq). It is used because the ryzen_smu PM table is not available. \
      Rank is the firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A star marks the best-ranked cores and a dot the next best. The ranking predicts the best cores, but not the order of the rest.";
 
-/// The PPT, TDC and EDC rows in a collapsible block, like the tables on the Temperatures pane
-fn package_group(layout_name: &str) -> (adw::PreferencesGroup, Vec<LimitRow>) {
+/// The fabric and memory clocks and the SOC voltages, then the package limits, in a
+/// collapsible block like the tables on the Temperatures pane
+fn package_group(layout_name: &str) -> (adw::PreferencesGroup, Vec<LimitRow>, Vec<Readout>) {
     let expander = adw::ExpanderRow::builder()
         .title("CPU package power")
         .subtitle(format!("SMU PM table ({layout_name})"))
@@ -138,38 +151,63 @@ fn package_group(layout_name: &str) -> (adw::PreferencesGroup, Vec<LimitRow>) {
         .build();
     expander.set_css_classes(&["expander"]);
     let rows = vec![
+        LimitRow::new("SOC", "I/O die power usage", Metric::SocPower, None),
         LimitRow::new(
             "PPT",
             "Package power tracking",
             Metric::Ppt,
-            Metric::PptLimit,
+            Some(Metric::PptLimit),
         ),
         LimitRow::new(
             "TDC",
             "Thermal design current",
             Metric::Tdc,
-            Metric::TdcLimit,
+            Some(Metric::TdcLimit),
         ),
         LimitRow::new(
             "EDC",
             "Electrical design current",
             Metric::Edc,
-            Metric::EdcLimit,
+            Some(Metric::EdcLimit),
         ),
     ];
-    // Mouse-over descriptions. The rows have their own, so the one of the expander only
-    // shows over its header.
-    expander.set_tooltip_text(Some(
-        "The CPU package limits and their live values, read from the ryzen_smu PM table. \
-         The limits are the ones in effect now, including any set in the BIOS.",
-    ));
+    let (values_row, readouts) = readout_row();
+    expander.add_row(&values_row);
     for (row, description) in rows.iter().zip(ROW_DESCRIPTIONS) {
         row.row.set_tooltip_text(Some(description));
         expander.add_row(&row.row);
     }
+    header_tooltip(
+        &expander,
+        &values_row,
+        "The fabric and memory clocks, the SOC voltages, and the CPU package limits with their \
+         live values, read from the ryzen_smu PM table. The limits are the ones in effect now, \
+         including any set in the BIOS.",
+    );
     let group = adw::PreferencesGroup::new();
     group.add(&expander);
-    (group, rows)
+    (group, rows, readouts)
+}
+
+/// Show a description over the header of an expander only. A plain tooltip would also show
+/// over everything inside it that has none of its own. `content` is its first row.
+fn header_tooltip(expander: &adw::ExpanderRow, content: &impl IsA<gtk::Widget>, description: &str) {
+    let content = content.upcast_ref::<gtk::Widget>().downgrade();
+    let description = description.to_owned();
+    expander.set_has_tooltip(true);
+    expander.connect_query_tooltip(move |expander, _, y, _, tooltip| {
+        // The content is unmapped while the expander is closed
+        let over_content = content.upgrade().is_some_and(|content| {
+            content.is_mapped()
+                && content
+                    .compute_bounds(expander)
+                    .is_some_and(|bounds| f64::from(y) >= f64::from(bounds.y()))
+        });
+        if !over_content {
+            tooltip.set_text(Some(&description));
+        }
+        !over_content
+    });
 }
 
 fn notice_group(text: &str) -> adw::PreferencesGroup {
@@ -230,8 +268,8 @@ impl CoreTable {
             .expanded(expanded)
             .build();
         expander.set_css_classes(&["expander"]);
-        expander.set_tooltip_text(Some(description));
         expander.add_row(self.table.widget());
+        header_tooltip(&expander, self.table.widget(), description);
         let group = adw::PreferencesGroup::new();
         group.add(&expander);
         group
@@ -266,12 +304,13 @@ struct LimitRow {
     bar: gtk::LevelBar,
     value: gtk::Label,
     metric: Metric,
-    limit: Metric,
+    /// `None` for a value with no limit of its own
+    limit: Option<Metric>,
     tooltip: RefCell<String>,
 }
 
 impl LimitRow {
-    fn new(title: &str, subtitle: &str, metric: Metric, limit: Metric) -> Self {
+    fn new(title: &str, subtitle: &str, metric: Metric, limit: Option<Metric>) -> Self {
         // Like the battery bars in GNOME Settings > Power. The default offsets would colour
         // the bar by how full it is, which only suits a battery.
         let bar = gtk::LevelBar::builder()
@@ -281,7 +320,7 @@ impl LimitRow {
         bar.remove_offset_value(None);
         let value = gtk::Label::builder()
             .xalign(1.0)
-            .width_chars(14)
+            .width_chars(17)
             .css_classes(["numeric"])
             .label("—")
             .build();
@@ -307,8 +346,9 @@ impl LimitRow {
     }
 
     fn update(&self, monitor: &Monitor) {
-        let limit = monitor
-            .smu_stats(self.limit)
+        let limit = self
+            .limit
+            .and_then(|limit| monitor.smu_stats(limit))
             .map(|stats| stats.current)
             .filter(|limit| *limit > 0.0 && *limit < NO_LIMIT_FROM);
         let unit = self.metric.unit();
@@ -323,6 +363,9 @@ impl LimitRow {
         self.bar.set_value(stats.current);
         let text = match limit {
             Some(limit) => format!("{:.1} {unit} of {limit:.0} {unit}", stats.current),
+            None if self.limit.is_none() => {
+                format!("{:.1} {unit} of {:.1} {unit}", stats.current, stats.max)
+            }
             None => format!("{:.1} {unit}", stats.current),
         };
         self.value.set_label(&text);
@@ -341,17 +384,146 @@ impl LimitRow {
     }
 }
 
+/// The values above the package limits, by column: a clock, then two voltages
+const VALUE_COLUMNS: [&[Metric]; 3] = [
+    &[Metric::Fclk, Metric::SocVoltageSet, Metric::SocVoltage],
+    &[Metric::Uclk, Metric::VddgIod, Metric::VddgCcd],
+    &[Metric::Memclk, Metric::Vddp, Metric::Vddm],
+];
+
+/// What a value is, for the mouse-over on its name
+fn explanation(metric: Metric) -> &'static str {
+    match metric {
+        Metric::SocVoltageSet => {
+            "The SOC voltage the firmware asks for, as set in the BIOS. It supplies the I/O die, \
+             including the memory controller."
+        }
+        Metric::SocVoltage => "The SOC voltage as measured, usually a little below the target.",
+        Metric::VddgIod => {
+            "The voltage of the Infinity Fabric data links on the I/O die. It is regulated down \
+             from the SOC voltage, so it has to stay below it."
+        }
+        Metric::VddgCcd => {
+            "The voltage of the Infinity Fabric data links on the core chiplets (CCDs). It is \
+             regulated down from the SOC voltage, so it has to stay below it."
+        }
+        Metric::Vddp => {
+            "The voltage of the memory PHY, the circuits that carry signals between the CPU and \
+             the memory modules (cLDO VDDP)."
+        }
+        Metric::Vddm => {
+            "An internal regulator (cLDO VDDM) that AMD does not document. It is thought to \
+             supply the L3 cache memory."
+        }
+        Metric::Fclk => {
+            "The Infinity Fabric clock. The fabric links the cores, the memory controller and I/O."
+        }
+        Metric::Uclk => {
+            "The memory controller clock. Running it at the memory clock (1:1) gives the lowest \
+             latency."
+        }
+        Metric::Memclk => "The memory clock, half the DDR transfer rate: 1800 MHz is DDR4-3600.",
+        // The package limits have their own descriptions
+        _ => "",
+    }
+}
+
+/// One value of a tile: its name, then the number in an outlined box
+struct Readout {
+    cell: gtk::Box,
+    value: gtk::Label,
+    metric: Metric,
+    tooltip: RefCell<String>,
+}
+
+impl Readout {
+    fn new(metric: Metric) -> Self {
+        let name = gtk::Label::builder()
+            .label(metric.label())
+            .xalign(0.0)
+            .hexpand(true)
+            .tooltip_text(explanation(metric))
+            .build();
+        let value = gtk::Label::builder()
+            .label("—")
+            .width_chars(8)
+            .xalign(0.5)
+            .css_classes(["numeric", "value-box"])
+            .build();
+        let cell = gtk::Box::builder().spacing(8).build();
+        cell.append(&name);
+        cell.append(&value);
+        Self {
+            cell,
+            value,
+            metric,
+            tooltip: RefCell::new(String::new()),
+        }
+    }
+
+    fn update(&self, monitor: &Monitor) {
+        let Some(stats) = monitor.smu_stats(self.metric) else {
+            self.value.set_label("—");
+            return;
+        };
+        let unit = self.metric.unit();
+        let decimals = self.metric.decimals();
+        self.value
+            .set_label(&format!("{:.decimals$} {unit}", stats.current));
+        let tooltip = format!(
+            "Min {:.decimals$} {unit}, mean {:.decimals$} {unit}, max {:.decimals$} {unit}",
+            stats.min, stats.mean, stats.max
+        );
+        if *self.tooltip.borrow() != tooltip {
+            self.value.set_tooltip_text(Some(&tooltip));
+            *self.tooltip.borrow_mut() = tooltip;
+        }
+    }
+}
+
+/// The row of clocks and voltages. A grid, not a wrapping box: each column is only as wide as
+/// its own values, so three of them fit in the width of a preferences page.
+fn readout_row() -> (gtk::ListBoxRow, Vec<Readout>) {
+    let grid = gtk::Grid::builder()
+        .column_spacing(24)
+        .row_spacing(6)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    // Every box is as wide as the widest value, whatever its unit
+    let boxes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    let mut readouts = Vec::new();
+    for (x, column) in (0..).zip(VALUE_COLUMNS) {
+        for (y, &metric) in (0..).zip(column) {
+            let readout = Readout::new(metric);
+            boxes.add_widget(&readout.value);
+            grid.attach(&readout.cell, x, y, 1, 1);
+            readouts.push(readout);
+        }
+    }
+    // Nothing happens on a click, so the row does not highlight
+    let row = gtk::ListBoxRow::builder()
+        .activatable(false)
+        .child(&grid)
+        .build();
+    (row, readouts)
+}
+
 /// Refresh the rows from the monitor on a timer, only while the pane is on screen
 fn connect_refresh(
     scrolled_window: &gtk::ScrolledWindow,
     config: &Config,
     monitor: Arc<Monitor>,
     rows: Vec<LimitRow>,
+    readouts: Vec<Readout>,
     tables: Vec<CoreTable>,
 ) {
     let refresher = Rc::new(Refresher {
         monitor,
         rows,
+        readouts,
         tables,
         settings: config.settings.clone(),
         source: RefCell::new(None),
@@ -379,6 +551,7 @@ fn connect_refresh(
 struct Refresher {
     monitor: Arc<Monitor>,
     rows: Vec<LimitRow>,
+    readouts: Vec<Readout>,
     tables: Vec<CoreTable>,
     settings: gtk::gio::Settings,
     source: RefCell<Option<glib::SourceId>>,
@@ -388,6 +561,9 @@ impl Refresher {
     fn refresh(&self) {
         for row in &self.rows {
             row.update(&self.monitor);
+        }
+        for readout in &self.readouts {
+            readout.update(&self.monitor);
         }
         for table in &self.tables {
             table.update(&self.monitor);

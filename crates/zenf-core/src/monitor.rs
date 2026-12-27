@@ -66,6 +66,16 @@ impl Group {
 /// Chips whose `fan*_input` files are the system fans (Super I/O chips)
 const SUPER_IO_PREFIXES: &[&str] = &["nct6", "nct7", "it87"];
 
+/// Temperatures and fans with one of these words in their label belong to the motherboard
+const MOTHERBOARD_LABELS: &[&str] = &["vrm", "chipset"];
+
+fn is_super_io(chip_name: &str) -> bool {
+    let name = chip_name.to_ascii_lowercase();
+    SUPER_IO_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 /// Split a chip into the groups its sensors belong to. Sensors are matched by chip name and
 /// label, case-insensitive, never by board. Chips and sensors without a group are not
 /// monitored yet.
@@ -81,21 +91,23 @@ fn groups_for_chip(chip: &Chip) -> Vec<(Group, Vec<Sensor>)> {
     if has_coolant {
         return vec![(Group::LiquidCooling, chip.sensors.clone())];
     }
-    let super_io = SUPER_IO_PREFIXES
-        .iter()
-        .any(|prefix| name.starts_with(prefix));
-    let mut vrm = Vec::new();
+    let super_io = is_super_io(&name);
+    let mut motherboard = Vec::new();
     let mut fans = Vec::new();
     for sensor in &chip.sensors {
-        match sensor.kind {
-            Kind::Temperature if sensor.label.to_ascii_lowercase().contains("vrm") => {
-                vrm.push(sensor.clone());
+        let label = sensor.label.to_ascii_lowercase();
+        if MOTHERBOARD_LABELS.iter().any(|word| label.contains(word)) {
+            let mut sensor = sensor.clone();
+            // A chip can give a temperature and a fan the same label
+            if sensor.kind == Kind::Fan && !label.contains("fan") {
+                sensor.label.push_str(" fan");
             }
-            Kind::Fan if super_io => fans.push(sensor.clone()),
-            _ => {}
+            motherboard.push(sensor);
+        } else if sensor.kind == Kind::Fan && super_io {
+            fans.push(sensor.clone());
         }
     }
-    [(Group::Motherboard, vrm), (Group::Fans, fans)]
+    [(Group::Motherboard, motherboard), (Group::Fans, fans)]
         .into_iter()
         .filter(|(_, sensors)| !sensors.is_empty())
         .collect()
@@ -127,9 +139,17 @@ struct Device {
 impl Device {
     /// The time between reads of this device: the sampling interval, or for a device with a
     /// fan the fan interval when that is slower
+    ///
+    /// The exception is motherboard sensors outside a Super I/O chip (`asusec`): they are
+    /// cheap to read, and the VRM temperature should stay current.
     fn interval(&self, sampling: Duration, fan: Duration) -> Duration {
+        let cheap = self.group == Group::Motherboard && !is_super_io(&self.chip.name);
         let has_fan = self.chip.sensors.iter().any(|s| s.kind == Kind::Fan);
-        if has_fan { sampling.max(fan) } else { sampling }
+        if has_fan && !cheap {
+            sampling.max(fan)
+        } else {
+            sampling
+        }
     }
 }
 
@@ -758,6 +778,7 @@ mod tests {
         let root = FakeRoot::new("fan-interval");
         root.add_chip("hwmon0", "nct6798", &[("fan2", None, "1024")]);
         root.add_chip("hwmon1", "k10temp", &[("temp1", Some("Tctl"), "54625")]);
+        root.add_chip("hwmon2", "asusec", &[("fan1", Some("VRM HS"), "1309")]);
         let monitor = Monitor::start(root.path(), Duration::from_millis(100));
         let by_group = |group| {
             monitor
@@ -770,6 +791,11 @@ mod tests {
         let fan = Duration::from_secs(5);
         assert_eq!(by_group(Group::Fans).interval(sampling, fan), fan);
         assert_eq!(by_group(Group::Cpu).interval(sampling, fan), sampling);
+        // The motherboard's embedded controller is cheap, so its fans do not slow it
+        assert_eq!(
+            by_group(Group::Motherboard).interval(sampling, fan),
+            sampling
+        );
         // A sampling interval slower than the fan interval is kept
         let slow = Duration::from_secs(10);
         assert_eq!(by_group(Group::Fans).interval(slow, fan), slow);
@@ -793,6 +819,7 @@ mod tests {
                 ("temp1", Some("Chipset"), "67000"),
                 ("temp3", Some("VRM"), "51000"),
                 ("fan1", Some("VRM HS"), "1247"),
+                ("fan2", Some("Chipset"), "2282"),
             ],
         );
         root.add_chip(
@@ -828,7 +855,9 @@ mod tests {
                 (
                     Group::Motherboard,
                     "asusec".to_owned(),
-                    vec!["VRM".to_owned()]
+                    ["Chipset", "VRM", "VRM HS fan", "Chipset fan"]
+                        .map(str::to_owned)
+                        .to_vec()
                 ),
                 (Group::Fans, "nct6798".to_owned(), vec!["fan2".to_owned()]),
             ]

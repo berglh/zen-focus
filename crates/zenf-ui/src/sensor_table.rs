@@ -329,12 +329,17 @@ impl SensorTable {
     }
 }
 
-/// A column view of the rows, without selection
+/// A column view of the rows, where one row at a time can be selected to follow it
 fn table_view(rows: &[SensorRow]) -> gtk::ColumnView {
     let store = gio::ListStore::new::<SensorRow>();
     store.extend_from_slice(rows);
+    // Automatic selection is turned off before the model is set, so no row starts selected
+    let selection = gtk::SingleSelection::new(None::<gio::ListStore>);
+    selection.set_autoselect(false);
+    selection.set_can_unselect(true);
+    selection.set_model(Some(&store));
     gtk::ColumnView::builder()
-        .model(&gtk::NoSelection::new(Some(store)))
+        .model(&selection)
         .css_classes(["sensor-table"])
         .build()
 }
@@ -386,6 +391,7 @@ fn rank_column() -> gtk::ColumnViewColumn {
             .build();
         content.append(&marker);
         content.append(&rank);
+        deselect_on_click(&content, item);
         item.set_child(Some(&content));
     });
     gtk::ColumnViewColumn::builder()
@@ -393,6 +399,37 @@ fn rank_column() -> gtk::ColumnViewColumn {
         .factory(&factory)
         .resizable(true)
         .build()
+}
+
+/// Deselect a selected row when it is clicked again. GTK does that only with Ctrl held, so
+/// the cell takes the click before the row sees it.
+fn deselect_on_click(cell: &impl IsA<gtk::Widget>, item: &gtk::ListItem) {
+    let click = gtk::GestureClick::new();
+    click.connect_pressed(glib::clone!(
+        #[weak]
+        item,
+        move |click, _, _, _| {
+            if item.is_selected() {
+                click.set_state(gtk::EventSequenceState::Claimed);
+            }
+        }
+    ));
+    click.connect_released(glib::clone!(
+        #[weak]
+        item,
+        move |click, _, _, _| {
+            let view = click
+                .widget()
+                .and_then(|cell| cell.ancestor(gtk::ColumnView::static_type()))
+                .and_downcast::<gtk::ColumnView>();
+            if let Some(selection) = view.and_then(|view| view.model())
+                && item.is_selected()
+            {
+                selection.unselect_item(item.position());
+            }
+        }
+    ));
+    cell.add_controller(click);
 }
 
 /// A column showing one text property of the row, which follows the row's changes.
@@ -436,6 +473,7 @@ fn text_column(
             .bind(&label, "css-classes", Some(item));
         }
 
+        deselect_on_click(&label, item);
         item.set_child(Some(&label));
     });
 
