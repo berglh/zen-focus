@@ -151,3 +151,33 @@ The compute benchmark barely touches memory, so this shows the cost side only. M
 - Memory ran at JEDEC defaults during the CPU tuning. Faster memory changes SoC power and can move the PPT trade-off slightly. This was deliberately avoided to ensure maximum power budget for tuning PBO Limits and Curve Optimizer. The final memory configuration was benchmarked afterwards to show its impact (see above). That was a single run, so its single-core differences are within noise.
 - Curve Optimizer stability is proven under stress here, but light-load and idle stability needs longer testing, since that's where undervolting usually fails. Typically, the best ranked cores are more susceptible to stability issues.
 - The PM table offsets are specific to table version `0x380805` (Vermeer). The table's EDC field reports the limit rather than a measured current, so EDC effects were judged by clocks and work done.
+
+## Troubleshooting
+
+After applying an undervolt, FCLK or memory OC on Zen 3, check `dmesg` for hardware errors.
+
+Errors from the first command below may come from the undervolt.
+
+USB or audio controller errors usually mean the SoC voltage is too low for the PBO and memory configuration, especially if you raised the DRAM voltage. Raise the SoC voltage by 50 to 100 mV, within the safe limit for your motherboard.
+
+Set VDDG_IOD about 50 mV below the SoC voltage and VDDG_CCD about 100 mV below it.
+
+A low SoC voltage can corrupt Infinity Fabric signalling between the CPU and external devices, or between CCDs. Watch the logs after each change. A SoC voltage that is already high can also cause errors, so lowering it can help.
+
+```bash
+## After running system for a while check for hardware errors
+$ sudo dmesg -T | grep -iE 'mce|machine check|hardware error|edac|ghes'
+
+## Check general errors
+$ sudo dmesg -T --level=err,warn
+
+## Example USB controller issues
+[Sat Dec 26 07:47:48 2026] usb 3-3: WARN: invalid context state for evaluate context command. 
+[Sat Dec 26 07:47:48 2026] usb usb3-port3: unable to enumerate USB device
+[Sat Dec 26 07:47:52 2026] usb 3-3: device descriptor read/64, error -71
+[Sat Dec 26 07:47:53 2026] usb 3-3: Device not responding to setup address.
+[Sat Dec 26 07:47:53 2026] usb 3-3: device not accepting address 21, error -71
+## Exmaple Onboard Audio Controller
+[Sat Dec 26 16:26:11 2026] snd_hda_intel 0000:0a:00.1: stream 0 dma error: 0x28
+[Sat Dec 26 16:26:15 2026] snd_hdac_bus_handle_stream_irq: 31 callbacks suppressed
+```
