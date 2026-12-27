@@ -12,6 +12,7 @@ pub mod settings_key {
     pub const FAN_INTERVAL: &str = "fan-interval";
     pub const AIR_SENSOR: &str = "air-sensor";
     pub const AIR_SENSOR_PORT: &str = "air-sensor-port";
+    pub const CURVE_READ_ON_OPEN: &str = "curve-read-on-open";
     pub const RUN_IN_BACKGROUND: &str = "run-in-background";
     pub const COLOUR_TEMPERATURES: &str = "colour-temperatures";
     pub const COOL_BELOW: &str = "cool-below";
@@ -74,6 +75,7 @@ mod tests {
             settings_key::FAN_INTERVAL,
             settings_key::AIR_SENSOR,
             settings_key::AIR_SENSOR_PORT,
+            settings_key::CURVE_READ_ON_OPEN,
             settings_key::RUN_IN_BACKGROUND,
             settings_key::COLOUR_TEMPERATURES,
             settings_key::COOL_BELOW,

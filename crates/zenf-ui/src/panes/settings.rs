@@ -195,6 +195,19 @@ impl Settings {
         development_group.add(&air_sensor);
         development_group.add(&air_port);
 
+        let curve_read = adw::SwitchRow::builder()
+            .title("Read offsets when the page opens")
+            .subtitle("Ask for the password straight away instead of waiting for the button")
+            .build();
+        config
+            .settings
+            .bind(settings_key::CURVE_READ_ON_OPEN, &curve_read, "active")
+            .build();
+        let curve_group = adw::PreferencesGroup::builder()
+            .title("Curve Optimizer")
+            .build();
+        curve_group.add(&curve_read);
+
         // Opens the Appearance page, like the Alert Sound row of GNOME Settings (a CcListRow:
         // the current value, then an arrow)
         let appearance_value = gtk::Label::builder()
@@ -237,6 +250,7 @@ impl Settings {
         let preferences_page = adw::PreferencesPage::new();
         preferences_page.add(&preferences_group);
         preferences_page.add(&colour_group);
+        preferences_page.add(&curve_group);
         preferences_page.add(&development_group);
 
         let scrolled_window = gtk::ScrolledWindow::builder()

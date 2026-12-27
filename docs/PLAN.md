@@ -17,7 +17,7 @@ Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked
 | 4. History, graphs, export, reports | Not started |
 | 5. Built-in profiling tools (no root) | Not started; prototyped as scripts on 2026-12-25 |
 | 6. More sensors | Not started |
-| 7. Privileged features (Curve Optimizer, PBO limits) | Not started; SMU commands verified on the 5950X |
+| 7. Privileged features (Curve Optimizer, PBO limits) | Started (2026-12-27): the Curve Optimizer pane reads the offsets (`zenf curve read` through `pkexec`). Writing, profiles and the password-free option are not built; the latter waits for packaging |
 | 8. Advanced tuning | Not started |
 
 **Milestones hit**
@@ -306,6 +306,14 @@ Added generically, not per board: sensors are matched by hwmon chip name and lab
 - **Privileged reads.** Reading Curve Optimizer offsets also needs a mailbox command, so it goes through the helper too. The Curve Optimizer pane is built lazily: opening it triggers the GNOME polkit prompt, and nothing privileged runs at startup. A driver attribute that exposes the offsets read-only (§7.1) would remove the prompt for reads.
 - **Verified commands (5950X, SMU 56.76.0).** Curve Optimizer read: MP1 `0x48` with the core mask `(ccd << 28) | ((core % 8) << 20)` in argument 0, signed result (all 0 at stock). PPT/TDC/EDC writes: RSMU `0x53` / `0x54` / `0x55` with the value × 1000; lowering is always enforced, raising above the BIOS values was not applied once and applied later (cause unknown). Every write must be checked by reading the limit back from the PM table. Other generations need their own verified IDs; unknown IDs can freeze the SMU (reported on Granite Ridge).
 - **Open decision: an optional "unlocked" mode.** The maintainer suggested a non-default install option, behind a clear damage warning, that makes the SMU writable without a prompt. Opening the mailbox files (`smu_args`, `rsmu_cmd`, `mp1_smu_cmd`, `smn`) to the user would let any process running as that user send any command, including arbitrary register writes through `smn`, which conflicts with the rule above. A narrower alternative with the same convenience: an optional polkit rule that lets the active local user run `zenf-helper` without a password, so only the helper's typed, validated commands are allowed. To decide before Phase 7.
+
+**Until packaging (2026-12-27).** Development builds run the privileged read with `pkexec` on a binary in the build tree, with no installed helper or polkit action. **Packaging must address this:** install the privileged program root-owned (for example `/usr/libexec`) with its own polkit action, because a program in a user-writable folder can be replaced before it runs as root. A password-free exception must never point at a user-writable file.
+
+**Follow-up: infer the Curve Optimizer mode (2026-12-28).** The maintainer sets Curve Optimizer in the AMD Overclocking menu of the BIOS (not the ASUS section) to each of disabled, auto, all-core and per-core, rebooting in between. For each, record the offsets (`zenf curve read`), PM table dumps and the PBO limits, and compare. Also look for other Curve Optimizer values the SMU can report, using only command IDs verified from a published source for Vermeer. If the SMU cannot tell the modes apart, check whether the setting shows in a UEFI variable under `/sys/firmware/efi/efivars` (undocumented, may move between BIOS versions).
+
+Found already (2026-12-27, per-core mode): the world-readable `AOD_SETUP-5ed15dc0-…` variable (1024 bytes plus 4 bytes of attributes) holds the 16 offset magnitudes as 16-bit values from byte `0x1b4` of its data, matching the SMU. The signs and the mode are not yet located. A copy for comparison is in `target/curve-mode/` (not in git).
+
+**Later: Curve Optimizer profiles.** Edit the offsets, save a profile only after they were applied successfully, and optionally load a profile at start-up.
 
 ### 7.1 Driver requirements and upstream contributions
 

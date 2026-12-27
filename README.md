@@ -69,6 +69,7 @@ The Settings pane keeps each description to one short line. The details are here
 | Cool below | The temperature under which values are light blue (default 45 °C). |
 | CPU thermal limit | 0 reads the limit from the CPU. A chip's own `tempN_crit` is used when it has one. For the CPU, `k10temp` has none, so the limit comes from the `ryzen_smu` PM table, for the table versions this app knows (Vermeer, 90 °C on a 5950X). Set a value here to use your own, for example on a CPU whose table is not known yet. |
 | Ambient air sensor | Development aid, off by default. Reads one DS18B20 on a serial 1-Wire adapter every 5 s, or at the sampling interval if that is slower, and adds an Air table to Temperatures. Your user needs access to the port, for example through a udev `uaccess` rule. |
+| Read offsets when the page opens | Curve Optimizer, off by default. The password dialog appears on the first visit to the page instead of after **Read offsets**. |
 | Serial port | The device path of the 1-Wire adapter, saved with the apply button. The default is the `/dev/serial/by-id` path of a Prolific PL2303. |
 
 A help page in the app is a possible later addition.

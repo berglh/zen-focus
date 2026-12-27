@@ -13,7 +13,7 @@ use zenf_core::smu;
 
 use crate::config::{Config, settings_key};
 use crate::content::Content;
-use crate::panes::{About, Pane, Power, Processor, Settings, Temperature};
+use crate::panes::{About, CurveOptimizer, Pane, Power, Processor, Settings, Temperature};
 use crate::sidebar::{ListItem, Sidebar};
 use crate::tray::Tray;
 use crate::window;
@@ -129,6 +129,7 @@ fn build_ui(app: &adw::Application) {
     let navigation = adw::NavigationView::new();
     let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config, &navigation));
     let about: Rc<dyn Pane> = Rc::new(About::new());
+    let curve: Rc<dyn Pane> = Rc::new(CurveOptimizer::new(&config, monitor.cores()));
 
     let content = Rc::new(Content::new(
         &navigation,
@@ -140,16 +141,26 @@ fn build_ui(app: &adw::Application) {
     ));
     content.show(temperature.as_ref());
 
-    let top_items = vec![
+    // The sidebar sections: what the machine is doing, the tools, then the app itself
+    let status_items = vec![
         ListItem::new("Temperatures", "zenf-temp-symbolic", temperature),
         ListItem::new("Power Usage", "zenf-power-symbolic", power),
         ListItem::new("Processor Info", "zenf-info-symbolic", processor),
     ];
-    let bottom_items = vec![
+    let tool_items = vec![ListItem::new(
+        "Curve Optimizer",
+        "zenf-curve-symbolic",
+        curve,
+    )];
+    let app_items = vec![
         ListItem::new("Settings", "zenf-settings-symbolic", settings),
         ListItem::new("About", "zenf-about-symbolic", about),
     ];
-    let sidebar = Sidebar::new(&split_view, &content, top_items, bottom_items);
+    let sidebar = Sidebar::new(
+        &split_view,
+        &content,
+        vec![status_items, tool_items, app_items],
+    );
 
     split_view.set_sidebar(Some(&sidebar.page));
     split_view.set_content(Some(&content.page));

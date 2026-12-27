@@ -28,8 +28,7 @@ impl Sidebar {
     pub fn new(
         split_view: &adw::NavigationSplitView,
         content: &Rc<Content>,
-        top_items: Vec<ListItem>,
-        bottom_items: Vec<ListItem>,
+        sections: Vec<Vec<ListItem>>,
     ) -> Self {
         // Header title box
         let header_logo = gtk::Image::from_icon_name("zen-focus-symbolic");
@@ -82,17 +81,26 @@ impl Sidebar {
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
             .build();
-        // The separator between the two groups is the header of the first row of the second
-        let separator_index = i32::try_from(top_items.len()).unwrap_or(i32::MAX);
+        // The separator between two sections is the header of the first row of the second
+        let mut rows = 0;
+        let separator_indices: Vec<i32> = sections
+            .iter()
+            .map(|section| {
+                let first = rows;
+                rows += i32::try_from(section.len()).unwrap_or(0);
+                first
+            })
+            .skip(1)
+            .collect();
         list.set_header_func(move |row, _| {
-            if row.index() != separator_index {
+            if !separator_indices.contains(&row.index()) {
                 row.set_header(None::<&gtk::Widget>);
             } else if row.header().is_none() {
                 row.set_header(Some(&gtk::Separator::new(gtk::Orientation::Horizontal)));
             }
         });
         let mut panes = Vec::new();
-        for item in top_items.into_iter().chain(bottom_items) {
+        for item in sections.into_iter().flatten() {
             list.append(&row(item.title, item.icon));
             panes.push(item.pane);
         }

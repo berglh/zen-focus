@@ -1,11 +1,13 @@
 mod about;
 mod appearance;
+mod curve;
 mod power;
 mod processor;
 mod settings;
 mod temperature;
 
 pub use about::About;
+pub use curve::CurveOptimizer;
 pub use power::Power;
 pub use processor::Processor;
 pub use settings::Settings;

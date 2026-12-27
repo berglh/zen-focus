@@ -2,6 +2,7 @@
 
 pub mod cores;
 pub mod cpuinfo;
+pub mod curve;
 pub mod hwmon;
 pub mod monitor;
 mod onewire;

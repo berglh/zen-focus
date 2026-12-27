@@ -40,6 +40,9 @@
         <key name="air-sensor-port" type="s">
         <default>'/dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller-if00-port0'</default>
         </key>
+        <key name="curve-read-on-open" type="b">
+        <default>false</default>
+        </key>
         <key name="colour-temperatures" type="b">
         <default>true</default>
         </key>
