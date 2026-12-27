@@ -21,6 +21,8 @@ fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
 - SoC and fabric (Vermeer): power `0x064`, SoC target `0x0B0`, measured `0x0B4`, FCLK `0x0C0`, UCLK `0x0C8`, MEMCLK `0x0CC`,
   VDDM `0x220`, VDDP `0x224`, VDDG IOD `0x228`, VDDG CCD `0x22C`. VDDM, UCLK and MEMCLK are not independently verified.
   There is no DRAM or VDD IO voltage in the table.
+- Per-core C-state residency (%): C0 `0x470`, CC1 `0x4B0`, CC6 `0x4F0`; the three sum to 100. The kernel's `cpuidle`
+  counts what Linux asked for, which differs from what the hardware did.
 - Per-core slot `i` is `core_id` `i`. `0x430` is the effective clock (matches the kernel's `cpuinfo_avg_freq`, near 0
   when idle); `0x3F0` is the requested clock, not the real one. Do not label `0x3F0` as "frequency".
 - Each value covers about 1 ms. A reader that samples once per interval shows noise at idle; average several reads.

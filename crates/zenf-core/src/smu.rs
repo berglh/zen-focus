@@ -88,6 +88,41 @@ pub enum CoreMetric {
     Clock,
     Power,
     Voltage,
+    /// The share of time the core is awake (C-state C0)
+    Active,
+    /// The share of time in light sleep (CC1)
+    Idle,
+    /// The share of time in deep sleep (CC6)
+    Sleep,
+}
+
+/// The share of time a core spent in each C-state, in %, as the hardware reports it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoreResidency {
+    pub active: f64,
+    pub idle: f64,
+    pub sleep: f64,
+}
+
+/// The C-state a core spent most of its time in
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreState {
+    Active,
+    Idle,
+    Sleep,
+}
+
+impl CoreResidency {
+    /// The state with the largest share. A tie goes to the more awake state.
+    pub fn dominant(self) -> CoreState {
+        if self.active >= self.idle && self.active >= self.sleep {
+            CoreState::Active
+        } else if self.idle >= self.sleep {
+            CoreState::Idle
+        } else {
+            CoreState::Sleep
+        }
+    }
 }
 
 impl CoreMetric {
@@ -96,6 +131,7 @@ impl CoreMetric {
             CoreMetric::Clock => Kind::Frequency,
             CoreMetric::Power => Kind::Power,
             CoreMetric::Voltage => Kind::Voltage,
+            CoreMetric::Active | CoreMetric::Idle | CoreMetric::Sleep => Kind::Percent,
         }
     }
 
@@ -104,7 +140,11 @@ impl CoreMetric {
     fn scale(self) -> f64 {
         match self {
             CoreMetric::Clock => 1000.0,
-            CoreMetric::Power | CoreMetric::Voltage => 1.0,
+            CoreMetric::Power
+            | CoreMetric::Voltage
+            | CoreMetric::Active
+            | CoreMetric::Idle
+            | CoreMetric::Sleep => 1.0,
         }
     }
 
@@ -114,6 +154,8 @@ impl CoreMetric {
             CoreMetric::Clock => 10_000.0,
             CoreMetric::Power => 500.0,
             CoreMetric::Voltage => 3.0,
+            // Rounding can take a share just over 100
+            CoreMetric::Active | CoreMetric::Idle | CoreMetric::Sleep => 101.0,
         }
     }
 }
@@ -168,6 +210,9 @@ const VERMEER: Layout = Layout {
         (CoreMetric::Clock, 0x430),
         (CoreMetric::Power, 0x2B0),
         (CoreMetric::Voltage, 0x2F0),
+        (CoreMetric::Active, 0x470),
+        (CoreMetric::Idle, 0x4B0),
+        (CoreMetric::Sleep, 0x4F0),
     ],
     c0_offset: 0x470,
     core_slots: 16,
@@ -520,13 +565,13 @@ mod tests {
         set(0x2F0 + 4 * 8, 9.0); // implausible voltage
         let values = parse_core_arrays(&table, &VERMEER);
         let index = |metric, core| VERMEER.core_index(metric, core).unwrap() - VERMEER.fields.len();
-        assert_eq!(values.len(), 48);
+        assert_eq!(values.len(), 96);
         assert!((values[index(CoreMetric::Clock, 7)].unwrap() - 4800.0).abs() < 0.01);
         assert!((values[index(CoreMetric::Power, 7)].unwrap() - 11.7).abs() < 1e-4);
         assert!((values[index(CoreMetric::Voltage, 7)].unwrap() - 1.35).abs() < 1e-4);
         assert_eq!(values[index(CoreMetric::Voltage, 8)], None);
         assert_eq!(VERMEER.core_index(CoreMetric::Clock, 16), None);
-        assert_eq!(VERMEER.value_count(), VERMEER.fields.len() + 48);
+        assert_eq!(VERMEER.value_count(), VERMEER.fields.len() + 96);
     }
 
     #[test]
@@ -581,6 +626,24 @@ mod tests {
         ] {
             assert!((value(metric) - expected).abs() < 1e-3, "{metric:?}");
         }
+    }
+
+    #[test]
+    fn the_dominant_state_has_the_largest_share() {
+        let state = |active, idle, sleep| {
+            CoreResidency {
+                active,
+                idle,
+                sleep,
+            }
+            .dominant()
+        };
+        assert_eq!(state(60.0, 30.0, 10.0), CoreState::Active);
+        assert_eq!(state(14.0, 86.0, 0.0), CoreState::Idle);
+        assert_eq!(state(1.0, 7.0, 92.0), CoreState::Sleep);
+        // Ties go to the more awake state
+        assert_eq!(state(50.0, 50.0, 0.0), CoreState::Active);
+        assert_eq!(state(0.0, 50.0, 50.0), CoreState::Idle);
     }
 
     #[test]

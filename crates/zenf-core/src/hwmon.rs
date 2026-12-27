@@ -22,6 +22,8 @@ pub enum Kind {
     Power,
     /// Voltage in V
     Voltage,
+    /// A share of time in %
+    Percent,
 }
 
 impl Kind {
@@ -33,7 +35,7 @@ impl Kind {
         match self {
             Kind::Temperature => "temp",
             Kind::Fan => "fan",
-            Kind::Frequency | Kind::Power | Kind::Voltage => "",
+            Kind::Frequency | Kind::Power | Kind::Voltage | Kind::Percent => "",
         }
     }
 
@@ -41,7 +43,7 @@ impl Kind {
     fn divisor(self) -> f64 {
         match self {
             Kind::Temperature | Kind::Frequency => 1000.0,
-            Kind::Fan | Kind::Power | Kind::Voltage => 1.0,
+            Kind::Fan | Kind::Power | Kind::Voltage | Kind::Percent => 1.0,
         }
     }
 
@@ -52,6 +54,7 @@ impl Kind {
             Kind::Frequency => "MHz",
             Kind::Power => "W",
             Kind::Voltage => "V",
+            Kind::Percent => "%",
         }
     }
 
@@ -59,7 +62,7 @@ impl Kind {
     pub fn decimals(self) -> usize {
         match self {
             Kind::Temperature => 1,
-            Kind::Fan | Kind::Frequency => 0,
+            Kind::Fan | Kind::Frequency | Kind::Percent => 0,
             Kind::Power => 2,
             Kind::Voltage => 3,
         }

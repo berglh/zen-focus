@@ -5,6 +5,7 @@ use gtk::{gio, glib};
 use zenf_core::cores::Tier;
 use zenf_core::hwmon::Kind;
 use zenf_core::monitor::SensorInfo;
+use zenf_core::smu::{CoreResidency, CoreState};
 use zenf_core::stats::Stats;
 use zenf_core::thermal::{self, Band};
 
@@ -26,11 +27,18 @@ mod imp {
         /// The firmware ranking of a core, as text
         #[property(get, set)]
         rank: RefCell<String>,
-        /// A symbol before the rank, such as the star of a best-ranked core
-        #[property(get, set)]
-        marker: RefCell<String>,
+        /// The icon before the rank, such as the star of a best-ranked core
+        #[property(get, set, nullable)]
+        marker: RefCell<Option<String>>,
         #[property(get, set)]
         marker_classes: RefCell<Vec<String>>,
+        /// The icon of the C-state the core was mostly in, with its classes and mouse-over
+        #[property(get, set, nullable)]
+        state_icon: RefCell<Option<String>>,
+        #[property(get, set)]
+        state_classes: RefCell<Vec<String>>,
+        #[property(get, set, nullable)]
+        state_tooltip: RefCell<Option<String>>,
         #[property(get, set)]
         current: RefCell<String>,
         #[property(get, set)]
@@ -87,15 +95,38 @@ impl SensorRow {
     }
 
     fn set_ranking(&self, tier: Tier, rank: Option<u32>) {
-        // The dot is a bullet, which is smaller than the star
+        // A filled and an outlined star, so neither looks like a core state
         let (marker, class) = match tier {
-            Tier::Best => ("★", Some("rank-best")),
-            Tier::Good => ("•", Some("rank-good")),
-            Tier::Other => ("", None),
+            Tier::Best => (Some("zenf-rank-best-symbolic"), Some("rank-best")),
+            Tier::Good => (Some("zenf-rank-good-symbolic"), Some("rank-good")),
+            Tier::Other => (None, None),
         };
         self.set_rank(rank.map_or_else(String::new, |rank| rank.to_string()));
         self.set_marker(marker);
         self.set_marker_classes(class.map(str::to_owned).into_iter().collect::<Vec<_>>());
+    }
+
+    fn set_state(&self, residency: Option<CoreResidency>) {
+        let (icon, class) = match residency.map(CoreResidency::dominant) {
+            Some(CoreState::Active) => (Some("zenf-state-active-symbolic"), Some("state-active")),
+            Some(CoreState::Idle) => (Some("zenf-state-idle-symbolic"), Some("state-idle")),
+            Some(CoreState::Sleep) => (Some("zenf-state-sleep-symbolic"), Some("state-sleep")),
+            None => (None, None),
+        };
+        // Only a change is set, so an icon is not reloaded on every refresh
+        if self.state_icon().as_deref() != icon {
+            self.set_state_icon(icon);
+            self.set_state_classes(class.map(str::to_owned).into_iter().collect::<Vec<_>>());
+        }
+        let tooltip = residency.map(|r| {
+            format!(
+                "Active {:.0}%, idle {:.0}%, sleep {:.0}%",
+                r.active, r.idle, r.sleep
+            )
+        });
+        if self.state_tooltip() != tooltip {
+            self.set_state_tooltip(tooltip);
+        }
     }
 
     /// Set the classes of a value cell: "numeric" and the colour of the band, if it has one
@@ -140,13 +171,18 @@ pub struct SensorTable {
 impl SensorTable {
     /// `fallback_limit` is the thermal limit for sensors whose chip reports none
     pub fn new(sensors: &[SensorInfo], fallback_limit: Option<f64>) -> Self {
-        Self::build(sensors, fallback_limit, true, None)
+        Self::build(sensors, fallback_limit, true, None, false)
     }
 
     /// A table of cores without the Min column, with a Rank column: the firmware ranking
-    /// and a star or dot for the best cores
-    pub fn with_ranks(sensors: &[SensorInfo], ranks: &[(Tier, Option<u32>)]) -> Self {
-        Self::build(sensors, None, false, Some(ranks))
+    /// and a star for the best cores. With `show_state` it also has a State column, filled by
+    /// [`SensorTable::update_states`].
+    pub fn with_ranks(
+        sensors: &[SensorInfo],
+        ranks: &[(Tier, Option<u32>)],
+        show_state: bool,
+    ) -> Self {
+        Self::build(sensors, None, false, Some(ranks), show_state)
     }
 
     fn build(
@@ -154,6 +190,7 @@ impl SensorTable {
         fallback_limit: Option<f64>,
         show_min: bool,
         ranks: Option<&[(Tier, Option<u32>)]>,
+        show_state: bool,
     ) -> Self {
         let rows: Vec<SensorRow> = sensors
             .iter()
@@ -168,15 +205,33 @@ impl SensorTable {
             view.append_column(&rank_column());
         }
         let title = if ranks.is_some() { "Core" } else { "Sensor" };
-        view.append_column(&text_column(title, "label", None, false));
+        let name = text_column(title, "label", None, false);
+        // A core name is short, so the values get the width
+        name.set_expand(ranks.is_none());
+        view.append_column(&name);
+        if show_state {
+            // The CSS takes out the space between the core and its state
+            view.add_css_class("core-states");
+            view.append_column(&state_column());
+        }
+        let mut headers = Vec::new();
+        if ranks.is_some() {
+            headers.push(gtk::Align::End);
+        }
+        headers.push(gtk::Align::Start);
+        if show_state {
+            headers.push(gtk::Align::Start);
+        }
         for (title, (text, classes)) in ["Current", "Min", "Mean", "Max"]
             .into_iter()
             .zip(VALUE_COLUMNS)
         {
             if show_min || text != "minimum" {
                 view.append_column(&text_column(title, text, Some(classes), true));
+                headers.push(gtk::Align::End);
             }
         }
+        align_headers(&view, &headers);
 
         Self {
             widget: scrolled(&view),
@@ -211,6 +266,9 @@ impl SensorTable {
         ] {
             view.append_column(&text_column(title, property, None, true));
         }
+        let mut headers = vec![gtk::Align::End; 6];
+        headers[0] = gtk::Align::Start;
+        align_headers(&view, &headers);
         Self {
             widget: scrolled(&view),
             bands: RefCell::new(Vec::new()),
@@ -219,6 +277,13 @@ impl SensorTable {
             decimals: Vec::new(),
             coloured: Vec::new(),
             limits: Vec::new(),
+        }
+    }
+
+    /// Show the state of each core in a table made with a State column
+    pub fn update_states(&self, states: &[Option<CoreResidency>]) {
+        for (row, state) in self.rows.iter().zip(states) {
+            row.set_state(*state);
         }
     }
 
@@ -344,6 +409,22 @@ fn table_view(rows: &[SensorRow]) -> gtk::ColumnView {
         .build()
 }
 
+/// Put each column title over its values, one alignment per column. GTK has no property for
+/// this, so it sets the alignment of the widget inside each title button. The header row is
+/// the first child of the view.
+fn align_headers(view: &gtk::ColumnView, alignments: &[gtk::Align]) {
+    let mut title = view.first_child().and_then(|header| header.first_child());
+    for &alignment in alignments {
+        let Some(widget) = title else {
+            return;
+        };
+        if let Some(content) = widget.first_child() {
+            content.set_halign(alignment);
+        }
+        title = widget.next_sibling();
+    }
+}
+
 /// The table is as tall as its rows, the pane around it does the scrolling
 fn scrolled(view: &gtk::ColumnView) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
@@ -354,15 +435,50 @@ fn scrolled(view: &gtk::ColumnView) -> gtk::ScrolledWindow {
         .build()
 }
 
-/// The Rank column: the marker (a star or a dot, coloured by the classes of the row) and the
-/// firmware ranking
+/// The State column: the icon of the C-state, coloured by the classes of the row
+fn state_column() -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let image = gtk::Image::builder().halign(gtk::Align::Start).build();
+        let item_expression = gtk::PropertyExpression::new(
+            gtk::ListItem::static_type(),
+            None::<gtk::Expression>,
+            "item",
+        );
+        for (property, target) in [
+            ("state-icon", "icon-name"),
+            ("state-classes", "css-classes"),
+            ("state-tooltip", "tooltip-text"),
+        ] {
+            let _ = gtk::PropertyExpression::new(
+                SensorRow::static_type(),
+                Some(&item_expression),
+                property,
+            )
+            .bind(&image, target, Some(item));
+        }
+        deselect_on_click(&image, item);
+        item.set_child(Some(&image));
+    });
+    gtk::ColumnViewColumn::builder()
+        .title("State")
+        .factory(&factory)
+        .resizable(true)
+        .build()
+}
+
+/// The Rank column: the marker (a star, coloured by the classes of the row) and the firmware
+/// ranking
 fn rank_column() -> gtk::ColumnViewColumn {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, object| {
         let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let marker = gtk::Label::builder().width_chars(1).build();
+        let marker = gtk::Image::new();
         let rank = gtk::Label::builder()
             .xalign(1.0)
             .width_chars(3)
@@ -374,9 +490,9 @@ fn rank_column() -> gtk::ColumnViewColumn {
             "item",
         );
         for (property, target, label) in [
-            ("marker", "label", &marker),
-            ("marker-classes", "css-classes", &marker),
-            ("rank", "label", &rank),
+            ("marker", "icon-name", marker.upcast_ref::<gtk::Widget>()),
+            ("marker-classes", "css-classes", marker.upcast_ref()),
+            ("rank", "label", rank.upcast_ref()),
         ] {
             let _ = gtk::PropertyExpression::new(
                 SensorRow::static_type(),

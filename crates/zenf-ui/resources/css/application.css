@@ -68,6 +68,16 @@ columnview.sensor-table {
 columnview.sensor-table row cell {
   padding: 3px 8px;
 }
+
+/* The State column sits right against the Core column (the second and third of this table) */
+columnview.sensor-table.core-states row cell:nth-child(2),
+columnview.sensor-table.core-states > header > button:nth-child(2) {
+  padding-right: 0;
+}
+columnview.sensor-table.core-states row cell:nth-child(3),
+columnview.sensor-table.core-states > header > button:nth-child(3) {
+  padding-left: 0;
+}
 .numeric {
   font-feature-settings: "tnum";
 }
@@ -121,15 +131,24 @@ columnview.sensor-table row:selected {
 }
 
 /* ### Core ranking ###
-   A star marks the best-ranked cores and a dot the next best, both in yellow like the warm
-   temperatures. The dot is fainter, so it does not outweigh the star. */
-.rank-best,
-.rank-good {
-  color: var(--yellow-3);
-  color: oklab(from var(--yellow-3) var(--standalone-color-oklab));
+   A filled star marks the best-ranked cores and an outlined star the next best. */
+.rank-best {
+  color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
 }
 .rank-good {
-  opacity: 0.6;
+  color: color-mix(in srgb, var(--accent-bg-color) 40%, transparent);
+}
+
+/* ### Core state ###
+   The icon of the C-state a core was mostly in. The more awake the core, the stronger the accent. */
+.state-active {
+  color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+}
+.state-idle {
+  color: color-mix(in srgb, var(--accent-bg-color) 40%, transparent);
+}
+.state-sleep {
+  color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }
 
 /* ========== Processor Info ========== */

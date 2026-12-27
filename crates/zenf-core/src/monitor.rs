@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use crate::cores::{self, Core};
 use crate::hwmon::{self, Chip, Kind, Sensor};
 use crate::onewire::Thermometer;
-use crate::smu::{self, CoreMetric, Metric};
+use crate::smu::{self, CoreMetric, CoreResidency, Metric};
 use crate::stats::Stats;
 
 const MIN_INTERVAL: Duration = Duration::from_millis(50);
@@ -403,6 +403,26 @@ impl Monitor {
             .map(|core| {
                 let index = smu.layout.core_index(metric, core)?;
                 stats.get(index).copied().flatten()
+            })
+            .collect()
+    }
+
+    /// The latest C-state residency of every core, in the order of [`Monitor::cores`]. Empty
+    /// when the PM table cannot be used for the cores.
+    pub fn core_residency(&self) -> Vec<Option<CoreResidency>> {
+        let active = self.smu_core_stats(CoreMetric::Active);
+        let idle = self.smu_core_stats(CoreMetric::Idle);
+        let sleep = self.smu_core_stats(CoreMetric::Sleep);
+        active
+            .into_iter()
+            .zip(idle)
+            .zip(sleep)
+            .map(|((active, idle), sleep)| {
+                Some(CoreResidency {
+                    active: active?.current,
+                    idle: idle?.current,
+                    sleep: sleep?.current,
+                })
             })
             .collect()
     }

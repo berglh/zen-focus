@@ -23,7 +23,7 @@ pub struct Core {
 pub enum Tier {
     /// One of the best cores, marked with a star
     Best,
-    /// One of the next best cores, marked with a dot
+    /// One of the next best cores, marked with an outlined star
     Good,
     Other,
 }

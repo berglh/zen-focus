@@ -11,5 +11,10 @@
     <file>icons/scalable/actions/zenf-power-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-settings-symbolic.svg</file>
     <file>icons/scalable/categories/zenf-temp-symbolic.svg</file>
+    <file>icons/scalable/status/zenf-rank-best-symbolic.svg</file>
+    <file>icons/scalable/status/zenf-rank-good-symbolic.svg</file>
+    <file>icons/scalable/status/zenf-state-active-symbolic.svg</file>
+    <file>icons/scalable/status/zenf-state-idle-symbolic.svg</file>
+    <file>icons/scalable/status/zenf-state-sleep-symbolic.svg</file>
   </gresource>
 </gresources>

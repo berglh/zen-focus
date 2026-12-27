@@ -132,14 +132,16 @@ impl Power {
     }
 }
 
-const CORE_POWER_DESCRIPTION: &str = "The power and voltage of each physical core, from the ryzen_smu PM table. \
-     Current shows both. The mean and maximum of the power, then of the voltage, follow.";
+// The descriptions over the expander headers, in Pango markup
+const CORE_POWER_DESCRIPTION: &str = "<b>Current</b>: The power and voltage of each physical core, from the ryzen_smu PM table.\n\n\
+     <b>Mean and Max</b>: Of the power, then of the voltage.";
 
-const CLOCK_DESCRIPTION_SMU: &str = "The clock of each physical core. This is the effective clock from the ryzen_smu PM table, averaged over sleep, so idle cores read near 0 MHz. \
-     Rank is the firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A star marks the best-ranked cores and a dot the next best. The ranking predicts the best cores, but not the order of the rest.";
+const CLOCK_DESCRIPTION_SMU: &str = "<b>Values</b>: The clock of each physical core. This is the effective clock from the ryzen_smu PM table, averaged over sleep, so idle cores read near 0 MHz.\n\n\
+     <b>State</b>: Where the core spent most of its time in the last sample. A filled circle is active (C0), a ring is idle (CC1) and a moon is sleep (CC6). Mouse over an icon for the shares.\n\n\
+     <b>Rank</b>: The firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A filled star marks the best-ranked cores and an outlined star the next best. The ranking predicts the best cores, but not the order of the rest.";
 
-const CLOCK_DESCRIPTION_KERNEL: &str = "The clock of each physical core, as the kernel reports it (cpuinfo_avg_freq). It is used because the ryzen_smu PM table is not available. \
-     Rank is the firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A star marks the best-ranked cores and a dot the next best. The ranking predicts the best cores, but not the order of the rest.";
+const CLOCK_DESCRIPTION_KERNEL: &str = "<b>Values</b>: The clock of each physical core, as the kernel reports it (cpuinfo_avg_freq). It is used because the ryzen_smu PM table is not available.\n\n\
+     <b>Rank</b>: The firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A filled star marks the best-ranked cores and an outlined star the next best. The ranking predicts the best cores, but not the order of the rest.";
 
 /// The fabric and memory clocks and the SOC voltages, then the package limits, in a
 /// collapsible block like the tables on the Temperatures pane
@@ -180,9 +182,10 @@ fn package_group(layout_name: &str) -> (adw::PreferencesGroup, Vec<LimitRow>, Ve
     header_tooltip(
         &expander,
         &values_row,
-        "The fabric and memory clocks, the SOC voltages, and the CPU package limits with their \
-         live values, read from the ryzen_smu PM table. The limits are the ones in effect now, \
-         including any set in the BIOS.",
+        "<b>Clocks and voltages</b>: The fabric and memory clocks and the SOC voltages, from the \
+         ryzen_smu PM table.\n\n\
+         <b>Limits</b>: The CPU package limits and their live values. The limits are the ones in \
+         effect now, including any set in the BIOS.",
     );
     let group = adw::PreferencesGroup::new();
     group.add(&expander);
@@ -204,7 +207,7 @@ fn header_tooltip(expander: &adw::ExpanderRow, content: &impl IsA<gtk::Widget>, 
                     .is_some_and(|bounds| f64::from(y) >= f64::from(bounds.y()))
         });
         if !over_content {
-            tooltip.set_text(Some(&description));
+            tooltip.set_markup(Some(&description));
         }
         !over_content
     });
@@ -247,7 +250,9 @@ impl CoreTable {
                         limit: None,
                     })
                     .collect();
-                SensorTable::with_ranks(&sensors, ranked)
+                // The states come from the PM table, like the clocks when it can be used
+                let show_state = monitor.clock_source() == Some(ClockSource::Smu);
+                SensorTable::with_ranks(&sensors, ranked, show_state)
             }
             Source::CorePower => SensorTable::core_power(&labels),
         };
@@ -277,7 +282,10 @@ impl CoreTable {
 
     fn update(&self, monitor: &Monitor) {
         match self.source {
-            Source::Clock => self.table.update(&monitor.clock_stats(), None),
+            Source::Clock => {
+                self.table.update(&monitor.clock_stats(), None);
+                self.table.update_states(&monitor.core_residency());
+            }
             Source::CorePower => self.table.update_core_power(
                 &monitor.smu_core_stats(CoreMetric::Power),
                 &monitor.smu_core_stats(CoreMetric::Voltage),
