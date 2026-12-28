@@ -6,7 +6,7 @@ fileMatchPattern: ["**/*.rs", "**/Cargo.toml", "data/schemas/**"]
 
 ## Workspace
 - `zenf-core`: no GTK. `hwmon.rs` (discovery by chip name), `monitor.rs` (one reader thread per device, snapshot,
-  reset epoch, live interval), `stats.rs` (Welford), `cores.rs` (physical cores and the preferred-core ranking), `thermal.rs` (colour bands), `curve.rs` (Curve Optimizer offsets, root only, run as `zenf curve read` through `pkexec`), `smu.rs` (values from the
+  reset epoch, live interval), `stats.rs` (Welford), `cores.rs` (physical cores and the preferred-core ranking), `thermal.rs` (colour bands), `curve.rs` (Curve Optimizer offsets, root only, run as `zenf curve read` and `write` through `pkexec`), `smu.rs` (values from the
   `ryzen_smu` PM table), `onewire.rs` (DS18B20 air sensor on a serial port, development aid), `cpuinfo/` (`mod.rs`, `cache.rs`, `architecture.rs` AMD codenames, `features.rs` flag
   catalogue), test-only `testutil.rs`.
 - `zenf-cli` (binary `zenf`): no GTK, so it runs on the headless 9600X server.

@@ -17,7 +17,7 @@ Status: **Phase 0 done, Phase 1 mostly done** (see Progress below). Items marked
 | 4. History, graphs, export, reports | Not started |
 | 5. Built-in profiling tools (no root) | Not started; prototyped as scripts on 2026-12-25 |
 | 6. More sensors | Not started |
-| 7. Privileged features (Curve Optimizer, PBO limits) | Started (2026-12-27): the Curve Optimizer pane reads the offsets (`zenf curve read` through `pkexec`). Writing, profiles and the password-free option are not built; the latter waits for packaging |
+| 7. Privileged features (Curve Optimizer, PBO limits) | Started (2026-12-27): the Curve Optimizer pane reads and writes the offsets (`zenf curve read` and `write` through `pkexec`; writing added 2026-12-28, not yet tested on hardware). Profiles and the password-free option are not built; the latter waits for packaging |
 | 8. Advanced tuning | Not started |
 
 **Milestones hit**
@@ -312,6 +312,18 @@ Added generically, not per board: sensors are matched by hwmon chip name and lab
 **Follow-up: infer the Curve Optimizer mode (2026-12-28).** The maintainer sets Curve Optimizer in the AMD Overclocking menu of the BIOS (not the ASUS section) to each of disabled, auto, all-core and per-core, rebooting in between. For each, record the offsets (`zenf curve read`), PM table dumps and the PBO limits, and compare. Also look for other Curve Optimizer values the SMU can report, using only command IDs verified from a published source for Vermeer. If the SMU cannot tell the modes apart, check whether the setting shows in a UEFI variable under `/sys/firmware/efi/efivars` (undocumented, may move between BIOS versions).
 
 Found already (2026-12-27, per-core mode): the world-readable `AOD_SETUP-5ed15dc0-…` variable (1024 bytes plus 4 bytes of attributes) holds the 16 offset magnitudes as 16-bit values from byte `0x1b4` of its data, matching the SMU. The signs and the mode are not yet located. A copy for comparison is in `target/curve-mode/` (not in git).
+
+**All-core and PBO scalar x5 (2026-12-28).** Only four bytes of `AOD_SETUP` data changed from the per-core copy:
+
+| Offset | Per core | All cores, x5 | Reading |
+|---|---|---|---|
+| `0x0a4` | `0x0f` | `0x01` | PBO scalar: auto, then manual |
+| `0x0a5` (32-bit) | 100 | 500 | PBO scalar x 100 |
+| `0x170` | 2 | 1 | Curve Optimizer mode: per core, all cores |
+
+Not yet confirmed, from unchanged bytes: `0x171` all-core sign, `0x172` all-core magnitude (10), `0x174` to `0x183` per-core signs (all 1, so 1 = negative). Disabled and auto are not yet captured. No Curve Optimizer mode flag was found in the PM table, though there is no per-core PM dump from the same BIOS settings to compare against.
+
+**PM table has no all-core/per-core flag (2026-12-28).** With -10 on all cores, set once as all-core and once as per-core and nothing else changed, every `pm_table` value that was steady across 30 reads in both boots was identical. The mode cannot be told from the table. Disabled and auto were not compared.
 
 **Later: Curve Optimizer profiles.** Edit the offsets, save a profile only after they were applied successfully, and optionally load a profile at start-up.
 

@@ -13,8 +13,8 @@ use zenf_core::{cores, curve, smu};
 const SAMPLE_TIME: Duration = Duration::from_secs(1);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Without arguments a snapshot of the sensors, with `curve read` the Curve Optimizer offsets.
-/// The app runs the latter as root, so it takes no paths or other input.
+/// Without arguments a snapshot of the sensors. `curve read` and `curve write` are for the
+/// Curve Optimizer: the app runs them as root, so they take no paths, only checked numbers.
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments
@@ -24,23 +24,45 @@ fn main() -> ExitCode {
         .as_slice()
     {
         [] => snapshot(),
-        ["curve", "read"] => read_curve(),
-        _ => {
-            eprintln!("Usage: zenf [curve read]");
-            ExitCode::FAILURE
-        }
+        ["curve", "read"] => print_offsets(curve::read_offsets(
+            Path::new(smu::SMU_ROOT),
+            Path::new(cores::CPU_DIR),
+        )),
+        ["curve", "write", changes @ ..] if !changes.is_empty() => write_curve(changes),
+        _ => usage(),
     }
 }
 
-/// Print the offset of every core. Needs root.
-fn read_curve() -> ExitCode {
-    match curve::read_offsets(Path::new(smu::SMU_ROOT), Path::new(cores::CPU_DIR)) {
+fn usage() -> ExitCode {
+    eprintln!("Usage: zenf [curve read | curve write CORE:OFFSET...]");
+    ExitCode::FAILURE
+}
+
+/// Set the offsets given as `core:offset`. Needs root.
+fn write_curve(arguments: &[&str]) -> ExitCode {
+    let changes: Option<Vec<(usize, i32)>> = arguments
+        .iter()
+        .map(|argument| curve::parse_change(argument))
+        .collect();
+    let Some(changes) = changes else {
+        return usage();
+    };
+    print_offsets(curve::write_offsets(
+        Path::new(smu::SMU_ROOT),
+        Path::new(cores::CPU_DIR),
+        &changes,
+    ))
+}
+
+/// Print the offset of every core, or why it failed
+fn print_offsets(offsets: std::io::Result<Vec<i32>>) -> ExitCode {
+    match offsets {
         Ok(offsets) => {
             print!("{}", curve::format(&offsets));
             ExitCode::SUCCESS
         }
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            eprintln!("Reading the offsets needs root: {error}");
+            eprintln!("The Curve Optimizer needs root: {error}");
             ExitCode::FAILURE
         }
         Err(error) => {
