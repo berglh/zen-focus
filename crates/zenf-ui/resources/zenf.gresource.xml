@@ -5,12 +5,16 @@
     <file>icons/scalable/apps/zen-focus-symbolic.svg</file>
     <file>icons/scalable/apps/zen-focus-full-logo.svg</file>
     <file>icons/scalable/actions/zenf-about-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-add-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-info-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-menu-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-next-symbolic.svg</file>
+    <file>icons/scalable/actions/zenf-remove-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-power-symbolic.svg</file>
     <file>icons/scalable/actions/zenf-settings-symbolic.svg</file>
+    <file>icons/scalable/categories/zenf-cpu-symbolic.svg</file>
     <file>icons/scalable/categories/zenf-curve-symbolic.svg</file>
+    <file>icons/scalable/categories/zenf-pbo-symbolic.svg</file>
     <file>icons/scalable/categories/zenf-temp-symbolic.svg</file>
     <file>icons/scalable/status/zenf-rank-best-symbolic.svg</file>
     <file>icons/scalable/status/zenf-rank-good-symbolic.svg</file>

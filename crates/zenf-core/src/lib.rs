@@ -6,6 +6,7 @@ pub mod curve;
 pub mod hwmon;
 pub mod monitor;
 mod onewire;
+pub mod pbo;
 pub mod smu;
 pub mod stats;
 pub mod thermal;

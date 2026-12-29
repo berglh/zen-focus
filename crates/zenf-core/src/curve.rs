@@ -18,7 +18,7 @@ const GET_MARGIN: u32 = 0x48;
 /// Set the DLDO PSM margin of one core, on the MP1 mailbox. The argument is the core mask with
 /// the margin in the low 16 bits, as ZenStates-Core and `ruv.py` send it.
 const SET_MARGIN: u32 = 0x35;
-const STATUS_OK: u32 = 1;
+pub(crate) const STATUS_OK: u32 = 1;
 /// The driver's number for Vermeer (Ryzen 5000)
 const VERMEER_CODENAME: &str = "12";
 /// Only parts with all cores: fused-off cores change the core numbering
@@ -62,14 +62,14 @@ pub fn parse_change(argument: &str) -> Option<(usize, i32)> {
 }
 
 /// Sends one command with one argument, and returns the status and the first result
-trait Mailbox {
+pub(crate) trait Mailbox {
     fn send(&mut self, command: u32, argument: u32) -> io::Result<(u32, u32)>;
 }
 
-/// The MP1 mailbox of the `ryzen_smu` driver
-struct Mp1 {
-    args: PathBuf,
-    command: PathBuf,
+/// A mailbox of the `ryzen_smu` driver: MP1, or RSMU with its command file
+pub(crate) struct Mp1 {
+    pub(crate) args: PathBuf,
+    pub(crate) command: PathBuf,
 }
 
 impl Mailbox for Mp1 {
@@ -100,7 +100,7 @@ fn core_mask(core: usize) -> u32 {
 }
 
 /// The MP1 mailbox, after checking that this CPU is one the commands were verified on
-fn mailbox(smu_root: &Path, cpu_dir: &Path) -> io::Result<Mp1> {
+pub(crate) fn mailbox(smu_root: &Path, cpu_dir: &Path) -> io::Result<Mp1> {
     let codename = fs::read_to_string(smu_root.join("codename"))?;
     let vermeer =
         matches!(smu::detect(smu_root), smu::Status::Supported(layout) if layout.name == "Vermeer");

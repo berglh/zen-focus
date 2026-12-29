@@ -13,9 +13,12 @@ use zenf_core::smu;
 
 use crate::config::{Config, settings_key};
 use crate::content::Content;
-use crate::panes::{About, CurveOptimizer, Pane, Power, Processor, Settings, Temperature};
+use crate::panes::{
+    About, CurveOptimizer, Pane, Power, PrecisionBoost, Processor, Settings, Temperature,
+};
 use crate::sidebar::{ListItem, Sidebar};
 use crate::tray::Tray;
+use crate::tuning::Hub;
 use crate::window;
 
 pub const RESOURCE_PREFIX: &str = "/com/github/berglh/zen-focus";
@@ -129,7 +132,10 @@ fn build_ui(app: &adw::Application) {
     let navigation = adw::NavigationView::new();
     let settings: Rc<dyn Pane> = Rc::new(Settings::new(&config, &navigation));
     let about: Rc<dyn Pane> = Rc::new(About::new());
-    let curve: Rc<dyn Pane> = Rc::new(CurveOptimizer::new(&config, monitor.cores()));
+    // Shared by the tuning panes, so that one password fills both
+    let hub = Rc::new(Hub::default());
+    let pbo: Rc<dyn Pane> = Rc::new(PrecisionBoost::new(&config, Rc::clone(&hub)));
+    let curve: Rc<dyn Pane> = Rc::new(CurveOptimizer::new(&config, monitor.cores(), hub));
 
     let content = Rc::new(Content::new(
         &navigation,
@@ -145,14 +151,13 @@ fn build_ui(app: &adw::Application) {
     let status_items = vec![
         ListItem::new("Temperatures", "zenf-temp-symbolic", temperature),
         ListItem::new("Power Usage", "zenf-power-symbolic", power),
-        ListItem::new("Processor Info", "zenf-info-symbolic", processor),
     ];
-    let tool_items = vec![ListItem::new(
-        "Curve Optimizer",
-        "zenf-curve-symbolic",
-        curve,
-    )];
+    let tool_items = vec![
+        ListItem::new("Precision Boost Overdrive", "zenf-pbo-symbolic", pbo),
+        ListItem::new("Curve Optimizer", "zenf-curve-symbolic", curve),
+    ];
     let app_items = vec![
+        ListItem::new("Processor Info", "zenf-cpu-symbolic", processor),
         ListItem::new("Settings", "zenf-settings-symbolic", settings),
         ListItem::new("About", "zenf-about-symbolic", about),
     ];

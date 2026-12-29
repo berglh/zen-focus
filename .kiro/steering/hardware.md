@@ -39,6 +39,8 @@ fileMatchPattern: ["crates/zenf-core/**", "crates/zenf-cli/**"]
 - Some sensors return an error on read (asusec `temp2`: ENODATA). Skip them at discovery. Hide fans that read 0 RPM.
 
 ## Privileged SMU commands (5950X, SMU 56.76.0; Phase 7 only, through `zenf-helper`)
+- PBO (RSMU): PPT/TDC/EDC `0x53`/`0x54`/`0x55` (x1000), thermal limit `0x56` (MP1 `0x3E` fallback), scalar set `0x58`
+  (x100, 0 = auto, unverified) and get `0x6C` (float), boost limit get `0x6E` (MHz).
 - Curve Optimizer write (one core): MP1 `0x35`, argument 0 = core mask | (offset & 0xffff), -30 to +30. Vermeer only: on
   Zen 2 the same ID sets all cores. Lasts until reboot; whether it survives suspend is untested.
 - Curve Optimizer read: MP1 `0x48`, argument 0 = `(ccd << 28) | ((core % 8) << 20)`, signed result.

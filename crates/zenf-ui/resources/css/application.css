@@ -176,6 +176,39 @@ columnview.sensor-table row:selected {
   opacity: 0.5;
 }
 
+/* ========== Curve Optimizer ========== */
+
+/* The chosen sign, in the accent colour at the strength of the best core's star */
+toggle-group.offset-sign > toggle:checked {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+  color: var(--accent-fg-color);
+}
+
+/* The sign toggles at 61.8% of libadwaita's size (71 x 28 to 44 x 17) */
+toggle-group.offset-sign {
+  border-radius: 7px;
+}
+toggle-group.offset-sign > toggle {
+  min-width: 20px;
+  min-height: 17px;
+  padding: 0;
+  border-radius: 5px;
+  -gtk-icon-size: 10px;
+}
+toggle-group.offset-sign > toggle > * {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* ========== Precision Boost Overdrive ========== */
+
+/* The BIOS setting beside a control, as faint as the text of a disabled row */
+.boot-value {
+  opacity: var(--disabled-opacity);
+}
+
 /* ========== About ========== */
 
 /* ### Logo ###

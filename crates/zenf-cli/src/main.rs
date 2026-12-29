@@ -7,62 +7,45 @@ use zenf_core::hwmon;
 use zenf_core::monitor::Monitor;
 use zenf_core::stats::Stats;
 use zenf_core::{APP_NAME, VERSION};
-use zenf_core::{cores, curve, smu};
+use zenf_core::{curve, pbo};
 
 /// Sampling time of the one-page snapshot
 const SAMPLE_TIME: Duration = Duration::from_secs(1);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Without arguments a snapshot of the sensors. `curve read` and `curve write` are for the
-/// Curve Optimizer: the app runs them as root, so they take no paths, only checked numbers.
+/// Without arguments a snapshot of the sensors. `read`, `curve write` and `pbo write` are for
+/// the tuning panes: the app runs them as root, so they take no paths, only checked values.
+/// Each prints every value in effect afterwards.
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] => snapshot(),
-        ["curve", "read"] => print_offsets(curve::read_offsets(
-            Path::new(smu::SMU_ROOT),
-            Path::new(cores::CPU_DIR),
-        )),
-        ["curve", "write", changes @ ..] if !changes.is_empty() => write_curve(changes),
-        _ => usage(),
-    }
-}
-
-fn usage() -> ExitCode {
-    eprintln!("Usage: zenf [curve read | curve write CORE:OFFSET...]");
-    ExitCode::FAILURE
-}
-
-/// Set the offsets given as `core:offset`. Needs root.
-fn write_curve(arguments: &[&str]) -> ExitCode {
-    let changes: Option<Vec<(usize, i32)>> = arguments
-        .iter()
-        .map(|argument| curve::parse_change(argument))
-        .collect();
-    let Some(changes) = changes else {
-        return usage();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let (smu_root, cpu_dir) = pbo::paths();
+    let written = match arguments.as_slice() {
+        [] => return snapshot(),
+        ["read"] => Ok(()),
+        ["curve", "write", changes @ ..] => {
+            let changes: Option<Vec<_>> = changes.iter().map(|c| curve::parse_change(c)).collect();
+            let Some(changes) = changes else {
+                return usage();
+            };
+            curve::write_offsets(smu_root, cpu_dir, &changes).map(drop)
+        }
+        ["pbo", "write", changes @ ..] => {
+            let changes: Option<Vec<_>> = changes.iter().map(|c| pbo::parse_change(c)).collect();
+            let Some(changes) = changes else {
+                return usage();
+            };
+            pbo::write(smu_root, cpu_dir, &changes)
+        }
+        _ => return usage(),
     };
-    print_offsets(curve::write_offsets(
-        Path::new(smu::SMU_ROOT),
-        Path::new(cores::CPU_DIR),
-        &changes,
-    ))
-}
-
-/// Print the offset of every core, or why it failed
-fn print_offsets(offsets: std::io::Result<Vec<i32>>) -> ExitCode {
-    match offsets {
-        Ok(offsets) => {
-            print!("{}", curve::format(&offsets));
+    match written.and_then(|()| pbo::read(smu_root, cpu_dir)) {
+        Ok(reading) => {
+            print!("{}", pbo::format(&reading));
             ExitCode::SUCCESS
         }
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            eprintln!("The Curve Optimizer needs root: {error}");
+            eprintln!("Tuning needs root: {error}");
             ExitCode::FAILURE
         }
         Err(error) => {
@@ -70,6 +53,11 @@ fn print_offsets(offsets: std::io::Result<Vec<i32>>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("Usage: zenf [read | curve write CORE:OFFSET... | pbo write SETTING=VALUE...]");
+    ExitCode::FAILURE
 }
 
 fn snapshot() -> ExitCode {

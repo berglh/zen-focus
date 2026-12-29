@@ -156,7 +156,7 @@ The compute benchmark barely touches memory, so this shows the cost side only. M
 
 After applying an undervolt, FCLK or memory OC on Zen 3, check `dmesg` for hardware errors.
 
-Errors from the first command below may come from the undervolt.
+Errors from the first command below may come from the undervolt. It's often the case the undervolts may cause voltage droop during low power states. In this case the offset on core 23, second thread of core 7 was too low. The machine just rebooted at this point, on startup the MCE error is displayed briefly, but can be returned from dmesg. `lscpu -e` can help you confirm the phyiscal core from the virtual core.
 
 USB or audio controller errors usually mean the SoC voltage is too low for the PBO and memory configuration, especially if you raised the DRAM voltage. Raise the SoC voltage by 50 to 100 mV, within the safe limit for your motherboard.
 
@@ -167,6 +167,12 @@ A low SoC voltage can corrupt Infinity Fabric signalling between the CPU and ext
 ```bash
 ## After running system for a while check for hardware errors
 $ sudo dmesg -T | grep -iE 'mce|machine check|hardware error|edac|ghes'
+
+[Wed Dec 30 01:26:48 2026] EDAC MC: Ver: 3.0.0
+[Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: CPU 23: Machine Check: 0 Bank 5: bea0000000000108
+[Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: TSC 0 ADDR 57fbecf3f524 MISC d01a000000000000 SYND 4d000000 IPID 500b000000000 
+[Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: PROCESSOR 2:a20f10 TIME 1798558007 SOCKET 0 APIC f microcode a201030
+[Wed Dec 30 01:26:53 2026] MCE: In-kernel MCE decoding enabled.
 
 ## Check general errors
 $ sudo dmesg -T --level=err,warn

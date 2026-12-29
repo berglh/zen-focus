@@ -22,6 +22,9 @@ VERMEER_TABLE = 0x00380805
 VERMEER_CODENAME = 12
 GET_MARGIN = 0x48
 GET_PBO_SCALAR = 0x6C
+GET_BOOST_LIMIT = 0x6E
+SET_PBO_SCALAR = 0x58
+SET_BOOST_LIMIT = 0x5C
 CORES = 16
 
 
@@ -70,6 +73,34 @@ def main():
         raw = read("smu_args")[:4]
         print(f"PBO scalar: {struct.unpack('<f', raw)[0]:g}x (raw {raw.hex()})")
 
+    if "--set-scalar" in sys.argv[1:]:
+        scalar = int(sys.argv[sys.argv.index("--set-scalar") + 1])
+        if not 1 <= scalar <= 10:
+            sys.exit("scalar must be 1-10")
+        write("smu_args", struct.pack("<6I", scalar * 100, 0, 0, 0, 0, 0))
+        write("rsmu_cmd", struct.pack("<I", SET_PBO_SCALAR))
+        status = struct.unpack("<I", read("rsmu_cmd")[:4])[0]
+        if status != 1:
+            sys.exit(f"Set PBO Scalar: status 0x{status:02X}")
+        print(f"PBO scalar set to {scalar}x")
+
+    if "--boost" in sys.argv[1:]:
+        write("smu_args", bytes(24))
+        write("rsmu_cmd", struct.pack("<I", GET_BOOST_LIMIT))
+        status = struct.unpack("<I", read("rsmu_cmd")[:4])[0]
+        if status != 1:
+            sys.exit(f"Boost Limit scalar: the SMU answered status 0x{status:02X}")
+        raw = read("smu_args")[:4]
+        print(f"Boost Limit: {struct.unpack('<I', raw)[0]} MHz (raw {raw.hex()})")
+
+    if "--set-boost" in sys.argv[1:]:
+        mhz = int(sys.argv[sys.argv.index("--set-boost") + 1])
+        write("smu_args", struct.pack("<6I", mhz, 0, 0, 0, 0, 0))
+        write("rsmu_cmd", struct.pack("<I", SET_BOOST_LIMIT))
+        status = struct.unpack("<I", read("rsmu_cmd")[:4])[0]
+        if status != 1:
+            sys.exit(f"Set Boost Limit: status 0x{status:02X}")
+        print(f"Boost limit set to {mhz} MHz")
 
 if __name__ == "__main__":
     main()

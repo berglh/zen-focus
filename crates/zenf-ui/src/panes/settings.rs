@@ -196,16 +196,14 @@ impl Settings {
         development_group.add(&air_port);
 
         let curve_read = adw::SwitchRow::builder()
-            .title("Read offsets when the page opens")
+            .title("Read values when a tuning page opens")
             .subtitle("Ask for the password straight away instead of waiting for the button")
             .build();
         config
             .settings
             .bind(settings_key::CURVE_READ_ON_OPEN, &curve_read, "active")
             .build();
-        let curve_group = adw::PreferencesGroup::builder()
-            .title("Curve Optimizer")
-            .build();
+        let curve_group = adw::PreferencesGroup::builder().title("Tuning").build();
         curve_group.add(&curve_read);
 
         // Opens the Appearance page, like the Alert Sound row of GNOME Settings (a CcListRow:
