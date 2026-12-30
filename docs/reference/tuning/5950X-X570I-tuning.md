@@ -42,7 +42,7 @@
 | TDC | Sustained current the VRM delivers, in amps | 95 A |
 | EDC | Peak current for short bursts, in amps | 140 A |
 
-Raising them only helps all-core loads. A single busy core draws 8–9 W, nowhere near any limit.
+Raising them only helps all-core loads. A single busy core draws 8–9 W stock, nowhere near any limit. With tuning, a single core on Zen 3 can consume north of 20 W under full-load.
 
 **Curve Optimizer.** Each core has a factory voltage-frequency curve: the voltage it requests at each clock. Curve Optimizer shifts that curve per core. A negative offset asks for less voltage at every clock. Boost on Zen 3 stops when a core reaches its voltage ceiling or its power/current limits, so less voltage per clock means a higher clock before either is reached. Too large an offset makes a core unstable, usually at light loads rather than under stress.
 
@@ -97,6 +97,9 @@ Per-core voltage readings showed which cores were held by the voltage ceiling: c
 
 ### 5. Finding the PPT sweet spot
 
+> [!note]
+> Before tuning power, it's useful to understand [How Power Delivery Works](#appendix-how-power-delivery-works) which is detailed in the appendix.
+
 > **PPT** (Package Power Tracking) is the maximum socket power limit, in watts, that a Ryzen processor package may draw before boost clocks are throttled.
 
 Once the curve is tuned and stable, the next limit to find is the maximum PPT before thermal throttling. Set TDC well above what your cooling can sustain; otherwise TDC caps PPT first (e.g., TDC 50 A will prevent the CPU from ever reaching a 200 W PPT setting).
@@ -120,7 +123,7 @@ Below 170 W every watt is worth about 7 MHz. Above 180 W it's under 2 MHz. **180
 
 > **TDC** (Thermal Design Current) is the maximum sustained current, in amps, that a motherboard's VRM can deliver under thermally constrained conditions.
 
-Once you've found the optimal PPT in step 5, set TDC to roughly 10 A above the sustained TDC drawn at that PPT. This keeps you just below the Tj-max ceiling without hitting it. This should be safe, though some boards with weaker VRMs may not sustain high current for long — your mileage may vary. Setting TDC too low will limit PPT entirely.
+Once you've found the optimal PPT in step 5, set TDC to roughly 10 A above the sustained TDC drawn at that PPT. This keeps you just below the Tj-max ceiling without hitting it. This should be safe, though some boards with weaker VRMs may not sustain high current for long so your mileage may vary. Setting TDC too low will limit PPT entirely.
 
 ### 7. EDC sweep
 
@@ -262,10 +265,10 @@ $ sudo dmesg -T | grep -iE 'mce|machine check|hardware error|edac|ghes'
 
 Other errors such as peripheral device failures can indicate the SoC (I/O die) voltage is too low. This is common when you increase FCLK and RAM frequency while keeping the SoC voltage at its default. The I/O die connects to and controls the CCDs and to memory, PCIe devices, etc. If the fabric frequency goes higher, the Infinity Fabric consumes more power, leaving the Unified Memory Controller and I/O Hub Controllers on the SoC with less power, leading to instability.
 
-- **VDDG_IOD** — Infinity Fabric voltage on the I/O die; this link communicates with the CCDs.
-- **VDDG_CCD** — Infinity Fabric voltage on the CCD dies; this links back to the SoC. Should be less than VDDG_IOD.
-- **VDDP** — voltage of the memory (RAM) PHY circuits that carry data signals from the CCDs to the memory chips. Separate from the actual DRAM voltage.
-- **VDDM** — unconfirmed, but thought to supply L3 cache power.
+- **VDDG_IOD**: Infinity Fabric voltage on the I/O die; this link communicates with the CCDs.
+- **VDDG_CCD**: Infinity Fabric voltage on the CCD dies; this links back to the SoC. Should be less than VDDG_IOD.
+- **VDDP**: voltage of the memory (RAM) PHY circuits that carry data signals from the CCDs to the memory chips. Separate from the actual DRAM voltage.
+- **VDDM**: unconfirmed, but thought to supply L3 cache power.
 
 ```bash
 $ sudo dmesg -T --level=err,warn
