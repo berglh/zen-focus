@@ -1,8 +1,34 @@
-# Tuning voltage curves on an AMD Zen 3 5950X
+# Tuning Voltage Curves on an AMD Zen 3 5950X
 
-The computer tested was a Ryzen 9 5950X in a ROG STRIX X570-I GAMING, cooled by an NZXT Kraken 240 mm AIO. The goal was simple: more single-core and all-core performance, without the heat and power of "unlimited" PBO. The primary focus is on collecting a dense array of datapoints to support findings.
+- [Tuning Voltage Curves on an AMD Zen 3 5950X](#tuning-voltage-curves-on-an-amd-zen-3-5950x)
+  - [Introduction](#introduction)
+  - [Tuning Instruments](#tuning-instruments)
+  - [Methodology](#methodology)
+  - [Investigation](#investigation)
+    - [1. Stock baseline](#1-stock-baseline)
+    - [2. Raising the PBO limits](#2-raising-the-pbo-limits)
+    - [3. Boost override: no effect on its own](#3-boost-override-no-effect-on-its-own)
+    - [4. Curve Optimizer](#4-curve-optimizer)
+    - [5. Finding the PPT sweet spot](#5-finding-the-ppt-sweet-spot)
+    - [6. TDC](#6-tdc)
+    - [7. EDC sweep](#7-edc-sweep)
+  - [Final Settings and Results](#final-settings-and-results)
+  - [Tuning Memory](#tuning-memory)
+  - [Lessons](#lessons)
+  - [Caveats](#caveats)
+  - [Troubleshooting](#troubleshooting)
+    - [Machine Check Exceptions](#machine-check-exceptions)
+    - [Checking for MCE errors](#checking-for-mce-errors)
+    - [Checking for general errors](#checking-for-general-errors)
+  - [Appendix: How Power Delivery Works](#appendix-how-power-delivery-works)
 
-**Result:** 17% higher all-core clocks and 19% more work done than stock, single-core boost past 5 GHz, and lower temperatures than a 210 W setup that performed worse.
+## Introduction
+
+**Platform:** Ryzen 9 5950X, ROG STRIX X570-I GAMING, NZXT Kraken 240 mm AIO.
+
+**Goal:** more single-core and all-core performance without the heat and power of "unlimited" PBO. The primary focus is collecting significant datapoints to support the findings.
+
+**Result:** 17% higher all-core clocks and 19% more work done than stock, single-core boost past 5 GHz, and lower temperatures than a 210 W setup that performed worse. **Note**: 210W was actually better after undervolting, but was at the edge of the thermal limit of the CPU.
 
 ## Tuning Instruments
 
@@ -14,57 +40,70 @@ The computer tested was a Ryzen 9 5950X in a ROG STRIX X570-I GAMING, cooled by 
 | TDC | Sustained current the VRM delivers, in amps | 95 A |
 | EDC | Peak current for short bursts, in amps | 140 A |
 
-Raising them only helps all-core loads. A single busy core draws 8 to 9 W, nowhere near any limit.
+Raising them only helps all-core loads. A single busy core draws 8–9 W, nowhere near any limit.
 
-**Curve Optimizer.** Each core has a factory voltage-frequency curve: the voltage it asks for at each clock. Curve Optimizer shifts that curve per core. A negative offset asks for less voltage at every clock. Boost on Zen 3 stops when a core reaches its voltage ceiling or its power and current limits, so less voltage per clock means a higher clock before either is reached. Too large an offset makes a core unstable, usually at light loads rather than under stress.
+**Curve Optimizer.** Each core has a factory voltage-frequency curve: the voltage it requests at each clock. Curve Optimizer shifts that curve per core. A negative offset asks for less voltage at every clock. Boost on Zen 3 stops when a core reaches its voltage ceiling or its power/current limits, so less voltage per clock means a higher clock before either is reached. Too large an offset makes a core unstable, usually at light loads rather than under stress.
 
 **Boost override.** Raises the maximum clock the firmware will request, here by +200 MHz. It only helps a core that already reaches the stock ceiling.
 
 ## Methodology
 
-- **Platform:** BIOS 5044 at optimised defaults, Ubuntu 26.10, kernel 7.3, SMU firmware 56.76.0. Memory stayed at JEDEC defaults (DDR4-2133, FCLK 1067 MHz) during the CPU tuning, which left more of the power budget for the cores. It was tuned last (see below).
-- **Telemetry:** the `ryzen_smu` kernel driver's PM table, read 10 times a second, without root. It reports the clock each core ran at (the effective clock), the clock the firmware requested, per-core power and voltage, and the live PPT, TDC and EDC values. Board sensors added the VRM and coolant temperatures.
-- **Single-core test:** a tight `nop` loop pinned to one core at a time, 6 s per core. This tends to result in the cores reaching their maximum frequency.
-- **All-core test:** `stress-ng --cpu 0 --cpu-method matrixprod --verify` on all 32 threads for 60 s, with the first 5 s discarded. `--verify` catches calculation errors from an unstable undervolt. stress-ng's bogo-ops per second measured the work completed.
-- **Fair comparisons:** every run started with the coolant at 38.5 °C or below, important settings were run twice, and only one variable changed at a time.
+- **Platform:** BIOS 5044 at optimised defaults, Ubuntu 26.10, kernel 7.3, SMU firmware 56.76.0. Memory stayed at JEDEC defaults (DDR4-2133, FCLK 1067 MHz) during CPU tuning, leaving more of the power budget for the cores. It was tuned last (see below).
+- **Telemetry:** the `ryzen_smu` kernel driver's PM table, read 10×/s without root. It reports the effective clock per core, the requested clock, per-core power and voltage, and live PPT, TDC and EDC values. Board sensors added VRM and coolant temperatures.
+- **Single-core test:** a tight `nop` loop pinned to one core at a time, 6 s per core. This drives cores to their maximum frequency.
+- **All-core test:** `stress-ng --cpu 0 --cpu-method matrixprod --verify` on all 32 threads for 60 s, first 5 s discarded. `--verify` catches calculation errors from an unstable undervolt. Bogo-ops/s measured work completed.
+- **Fair comparisons:** every run started with coolant at 38.5 °C or below, important settings were run twice, and only one variable changed at a time.
 - **Fast iteration:** PPT, TDC and EDC were changed at runtime through SMU commands via the `ryzen_smu` kernel module, so each step needed no reboot. The PM table confirmed every change.
 
-Two checks made the data trustworthy. The kernel's frequency counters and the SMU's effective clock agreed to within 5 MHz. Repeat runs differed by about 6 MHz single-core and under 10 MHz all-core, so any change of 20 MHz or more is considered significant.
+Two checks made the data trustworthy. The kernel's frequency counters and the SMU's effective clock agreed to within 5 MHz. Repeat runs differed by ~6 MHz single-core and under 10 MHz all-core, so any change of 20 MHz or more is considered significant.
 
 ## Investigation
 
 ### 1. Stock baseline
 
-At stock, the best core (core 2) held 4984 MHz and the weakest 4707 MHz. All-core settled at **3767 MHz on 122 W**, held there by the 95 A TDC limit, at only 62 °C. The chip had significant thermal headroom available.
+At stock, the best core (core 2) held 4984 MHz and the weakest 4707 MHz. All-core settled at **3767 MHz on 122 W**, held there by the 95 A TDC limit, at only 62 °C. The chip had significant thermal headroom.
 
 ### 2. Raising the PBO limits
 
-Raising all three PBO limits together lifted all-core quickly: 4047 MHz at 120 A, 4186 MHz at 135 A. Then it stopped. At 230 W and 160 A the CPU drew only 186 W and 137 A, with no limit reached and 11 °C to spare. **Power was no longer the constraint. Voltage was.**
+Raising all three limits together lifted all-core quickly: 4047 MHz at 120 A, 4186 MHz at 135 A. Then it stopped. At 230 W / 160 A the CPU drew only 186 W and 137 A, with no limit reached and 11 °C to spare. **Power was no longer the constraint. Voltage was.**
 
 ### 3. Boost override: no effect on its own
 
-Setting PBO boost override to +200 MHz raised the ceiling the kernel reports (from 5086 to 5276 MHz), but no core asked for more. No core was reaching even the stock ceiling, so a higher one changed nothing. The override needs Curve Optimizer to give the cores voltage headroom to boost further.
+Setting PBO boost override to +200 MHz raised the ceiling the kernel reports (5086 → 5276 MHz), but no core asked for more. No core was reaching even the stock ceiling, so a higher one changed nothing. The override needs Curve Optimizer to give cores the voltage headroom to use it.
 
 ### 4. Curve Optimizer
 
-| Offset | Single-core, mean of 16 cores | All-core |
-|---|---|---|
-| -5, all cores | +16 MHz | +40 MHz |
-| -10, all cores | +41 MHz over -5 | +30 MHz over -5; core 2 passes 5 GHz |
-| Per core (below) | +47 MHz over -10, CCD1 +72 | +73 MHz over -10 |
+Curve Optimizer shifts the voltage/frequency curve per core. The curve also has a temperature component: at the same voltage, lower temperature allows higher frequency. Each `1` offset in Curve Optimizer equates to roughly 3–5 mV.
 
-The per-core voltage readings showed which cores were held by the voltage ceiling: core 2 and all of CCD1 peaked at 1.49 to 1.50 V. CCD1 took the largest offset (-20) and gained the most. The two fastest cores (2 and 7) stayed at -10.
+| Offset | Single-core (mean of 16) | All-core |
+|---|---|---|
+| −5, all cores | +16 MHz | +40 MHz |
+| −10, all cores | +41 MHz over −5 | +30 MHz over −5; core 2 passes 5 GHz |
+| Per core (below) | +47 MHz over −10; CCD1 +72 | +73 MHz over −10 |
+
+Per-core voltage readings showed which cores were held by the voltage ceiling: core 2 and all of CCD1 peaked at 1.49–1.50 V. CCD1 took the largest offset (−20) and gained the most. The two fastest cores (2 and 7) stayed at −10.
 
 | Cores | Offset |
 |---|---|
-| 2, 7 (fastest) | -10 |
-| 0 | -13 |
-| 1, 3, 4, 5, 6 | -15 |
-| 8 to 15 (CCD1) | -20 |
+| 2, 7 (fastest) | −10 |
+| 0 | −13 |
+| 1, 3, 4, 5, 6 | −15 |
+| 8–15 (CCD1) | −20 |
+
+> [!warning]
+> These offsets proved unstable in later testing. Use Linux CoreCycler or similar to verify stability at high sustained load. This is a feature hoped to be built into Zen Focus. Even if stable under load, the CPU can be unstable at low load. Curve Shaper on Zen 5 addresses this by allowing different offsets at various load/temperature regimes. On Zen 3, offsets affect the entire voltage/frequency/temperature curve.
 
 ### 5. Finding the PPT sweet spot
 
-With the curve tuned, a PPT sweep from 150 to 200 W showed a clear knee:
+> **PPT** (Package Power Tracking) is the maximum socket power limit, in watts, that a Ryzen processor package may draw before boost clocks are throttled.
+
+Once the curve is tuned and stable, the next limit to find is the maximum PPT before thermal throttling. Set TDC well above what your cooling can sustain; otherwise TDC caps PPT first (e.g., TDC 50 A will prevent the CPU from ever reaching a 200 W PPT setting).
+
+On Zen 3 the default Tctl (T-junction) limit is 90 °C. When Tctl reaches it, the CPU reduces VRM current, which lowers PPT and thus frequency. Hitting that ceiling hurts performance because the resulting current fluctuations drop core clocks. Watch Tctl, TDC and VRM temperature during testing: if the minimum current drops sharply at high power levels, either the cooling or the motherboard VRMs can't handle the load. In this case the transition happened around 210–215 W: a 1-minute all-core load could be sustained without significant current reduction, but at 220 W the amperage dropped aggressively at least once to protect the CPU, and benchmark results suffered.
+
+Run a benchmark with a performance output at each power level (e.g. `stress-ng`), doing several passes and logging PPT, TDC and EDC throughout. At 220 W the CPU drew under 150 A on TDC, so that was a good test target. Once you know the maximum power your cooling can handle, use that as your baseline. You can then back off PPT and/or lower Tj-max to a comfortable value, but knowing your cooling limit defines the upper bound.
+
+A PPT sweep from 150 to 200 W showed a clear knee in clocks per watt:
 
 | PPT | All-core | Gain per extra watt | Tctl peak |
 |---|---|---|---|
@@ -73,9 +112,22 @@ With the curve tuned, a PPT sweep from 150 to 200 W showed a clear knee:
 | 180 W | 4402 MHz | 4.0 MHz/W | 77.8 °C |
 | 200 W | 4432 MHz | 1.5 MHz/W | 81.8 °C |
 
-Below 170 W every watt is worth about 7 MHz. Above 180 W it's under 2 MHz. 180 W is the last step that provides a significant performance increase for extra heat.
+Below 170 W every watt is worth about 7 MHz. Above 180 W it's under 2 MHz. **180 W is the last step that provides a significant performance increase for the extra heat.**
 
-### 6. EDC sweep
+### 6. TDC
+
+> **TDC** (Thermal Design Current) is the maximum sustained current, in amps, that a motherboard's VRM can deliver under thermally constrained conditions.
+
+Once you've found the optimal PPT in step 5, set TDC to roughly 10 A above the sustained TDC drawn at that PPT. This keeps you just below the Tj-max ceiling without hitting it. This should be safe, though some boards with weaker VRMs may not sustain high current for long — your mileage may vary. Setting TDC too low will limit PPT entirely.
+
+### 7. EDC sweep
+
+> **EDC** (Electrical Design Current) is the maximum peak current, in amps, that a motherboard's VRM can deliver to an AMD Ryzen CPU during short bursts or transient spikes.
+
+EDC is the maximum current available for short-duration workloads, i.e. PBO core boosting. Counterintuitively, *reducing* EDC limits the amperage each core can draw, which lowers temperature. Combined with undervolting, this can yield higher single-core boost clocks. The EDC budget is roughly divided across all cores, so if the CPU is allowed to run at higher total amps, PBO will consume them, raising temperature. Reducing total EDC can therefore improve overall performance, even under all-core loads.
+
+> [!important]
+> Measure performance per clock cycle to confirm the gain is genuine. Clock stretching can make the CPU appear to run at a target frequency when it isn't actually completing cycles at that rate.
 
 Lowering EDC raised the all-core clock at the same power. At 170 W, EDC 140 A beat 190 A by **98 MHz** in alternating runs, with power, current and temperature unchanged.
 
@@ -86,21 +138,23 @@ A higher clock at the same power deserved suspicion, so the next sweep measured 
 | 190 A | 4324 MHz | 21,808 ops/s | 5.04 |
 | 140 A | 4400 MHz | 22,204 ops/s (+1.8%) | 5.05 |
 | 120 A | 4416 MHz | 22,285 ops/s (+2.2%) | 5.05 |
-| 100 A | 4469 MHz | 20,244 ops/s (-7.2%) | **4.53** |
+| 100 A | 4469 MHz | 20,244 ops/s (−7.2%) | **4.53** |
 
-Down to 120 A the gain is real: work rises with the clock. At 100 A the clock looks better but work falls 7%, because the CPU throttles instructions to respect the current limit. **The clock reading alone doesn't inform you whether the CPU is doing more work.**
+Down to 120 A the gain is legitimate with work rising with the clock. At 100 A the clock looks better but work falls 7%, because the CPU throttles instructions to respect the current limit. **The clock reading alone doesn't tell you whether the CPU is doing more work.**
 
 > [!note]
-> With a lower EDC of 120 A, the TDC was still pulling 135 A which also causes the EDC to match it. A lower EDC still performed significantly better.
+> With EDC at 120 A, TDC was still pulling 135 A, which effectively clamps EDC to match it. Even so, the lower EDC still performed significantly better.
 
-## Final settings and results
+## Final Settings and Results
+
+**Update:** I settled on 190 W for daily use, because at that level the CPU never reaches Tj-max and I can also set Tj-max to 85 °C, which I feel more comfortable with. The results are slightly better. For benchmark runs I increase PPT to 210 W and set Tj-max to 90 °C for maximum all-core PBO which with undervolting the system can handle in a stable fashion.
 
 | Setting | Value |
 |---|---|
 | PPT / TDC / EDC | 180 W / 150 A / 120 A |
 | Curve Optimizer | per core, as above |
 | Boost override | +200 MHz |
-| PBO scalar | Auto |
+| PBO scalar | Auto or 1× |
 | Thermal limit | 85 °C |
 
 | | Stock | 210 W, tuned curve | **Final, 180 W** |
@@ -117,73 +171,134 @@ The final setup matches or beats the 210 W configuration on every count while dr
 
 ## Tuning Memory
 
-With the CPU settled, the memory was tuned last. The kit is a G.Skill 32 GB (2 x 16 GB) Samsung B-die set rated at DDR4-3600. It was overclocked to DDR4-3733 so that it runs 1:1 with FCLK at 1866 MHz, with the SoC at 1.05 V, the DRAM at 1.385 V and tuned timings. 1866 MHz is this chip's FCLK ceiling, since it is unstable at 1900 MHz. PBO limits stayed at 180 / 150 / 120.
+With the CPU settled, memory was tuned last. The kit is G.Skill 32 GB (2 × 16 GB) Samsung B-die rated at DDR4-3600. It was overclocked to DDR4-3733 for a 1:1 ratio with FCLK at 1866 MHz, with the SoC at 1.05 V, DRAM at 1.385 V and tuned timings. 1866 MHz is this chip's FCLK ceiling and is unstable at 1900+ MHz. PBO limits stayed at 180 / 150 / 120.
 
 | | JEDEC (DDR4-2133) | DDR4-3733, FCLK 1866 |
 |---|---|---|
 | SoC power | 4.8 W | **16.0 W** |
 | Core power | 157.8 W | **150.9 W** |
-| All-core | 4421 MHz | **4392 MHz** (-0.7%) |
-| Work done (compute) | 22,396 ops/s | 22,300 ops/s (-0.4%) |
+| All-core | 4421 MHz | **4392 MHz** (−0.7%) |
+| Work done (compute) | 22,396 ops/s | 22,300 ops/s (−0.4%) |
 | TDC | 135.8 A | 131.7 A |
 | Tctl peak | 77.2 °C | 75.6 °C |
 | Single-core, mean of 16 | 4919 MHz | 4913 MHz |
 
 > [!note]
-> Whether memory should be tuned before or after PBO limits, Curve Optimizer and the boost override is an open question. Tuning it first settles one source of instability before the CPU work begins, and the CPU is then tuned within the power budget it will really have. On the other hand, the CPU settings are then optimised against an overclocked memory configuration rather than a standard one, which may introduce system instability during the testing campaign. Whether your system was unstable due to undervolting or memory could cause confusion. Your mileage may vary.
+> Whether memory should be tuned before or after PBO limits, Curve Optimizer and the boost override is an open question. Tuning it first settles one source of instability before the CPU work begins, and the CPU is then tuned within the power budget it will really have. On the other hand, the CPU settings are then optimised against an overclocked memory configuration rather than a standard one, which may introduce system instability during the testing campaign and make it harder to distinguish undervolt instability from memory instability. Your mileage may vary.
 
-PPT caps the whole package, cores and SoC together. The SoC includes the Infinity Fabric and the memory controller, so any extra power they draw comes out of the PPT budget. The DRAM itself is powered by the board, outside PPT. At DDR4-3733 the fabric and memory controller drew 11 W more, and that came straight out of the cores' share of the 180 W: 7 W less core power and 29 MHz less all-core. Single-core boost was unaffected, since one core is nowhere near the package limit.
+PPT caps the whole package; cores and SoC together. The SoC includes the Infinity Fabric, I/O hub that connects things such as PCIe, and the memory controller. Any extra power they draw comes out of the SoC PPT budget. The DRAM itself is powered by the board, outside PPT. At DDR4-3733 the fabric and memory controller drew 11 W more, and that came straight out of the cores' share of the 180 W: 7 W less core power and 29 MHz less all-core. Single-core boost was unaffected, since one core is nowhere near the package limit.
 
 The compute benchmark barely touches memory, so this shows the cost side only. Memory-bound work gains far more from the faster memory and fabric than it loses here. If all-core clocks matter, raise PPT by roughly the SoC's increase: about 10 W at this point on the curve.
 
 ## Lessons
 
-1. **Find the real limit first.** Stock all-core was capped by TDC, then by voltage. Raising limits past the voltage ceiling just adds heat.
+1. **Find the real limit first.** Stock all-core was capped by PPT and TDC, then by voltage. Raising limits past the voltage ceiling just adds heat. Avoid hitting Tj-max in all-core workloads to maximise actual compute performance.
 2. **Curve Optimizer provides the largest impact.** It improved both single-core and all-core boost. The boost override did nothing until the curve gave cores the voltage headroom to use it.
 3. **Tune per core.** The weaker CCD was stable with twice the offset of the best cores and gained the most.
-4. **Stop at the knee.** Diminishing returns hit at 180 W. The last 20 W bought 30 MHz.
-5. **Measure work, and do not follow the clocks alone.** A low EDC raised clocks while cutting throughput by 7%.
+4. **Stop at the knee.** Diminishing returns hit at 180 W. The last 20 W bought 30 MHz. Only run higher PPT for benchmark runs; daily use should be comfortably below, in this case 180–190 W.
+5. **Measure work, not just clocks.** A low EDC raised clocks while cutting benchmark throughput by 7%.
 6. **PPT includes the SoC.** Faster memory and fabric took 11 W of the 180 W budget from the cores.
 
 ## Caveats
 
 - Every chip is different. These offsets and limits suit this 5950X and won't transfer directly.
-- Memory ran at JEDEC defaults during the CPU tuning. Faster memory changes SoC power and can move the PPT trade-off slightly. This was deliberately avoided to ensure maximum power budget for tuning PBO Limits and Curve Optimizer. The final memory configuration was benchmarked afterwards to show its impact (see above). That was a single run, so its single-core differences are within noise.
-- Curve Optimizer stability is proven under stress here, but light-load and idle stability needs longer testing, since that's where undervolting usually fails. Typically, the best ranked cores are more susceptible to stability issues.
+- Memory ran at JEDEC defaults during CPU tuning. Faster memory changes SoC power and can move the PPT trade-off slightly. This was deliberately avoided to ensure maximum power budget for tuning PBO limits and Curve Optimizer. The final memory configuration was benchmarked afterwards to show its impact (see above). That was a single run, so its single-core differences are within noise.
+- Curve Optimizer stability is proven under stress here, but light-load and idle stability needs longer testing, since that's where undervolting usually fails. Typically, the best-ranked cores are more susceptible to stability issues.
 - The PM table offsets are specific to table version `0x380805` (Vermeer). The table's EDC field reports the limit rather than a measured current, so EDC effects were judged by clocks and work done.
 
 ## Troubleshooting
 
 After applying an undervolt, FCLK or memory OC on Zen 3, check `dmesg` for hardware errors.
 
-Errors from the first command below may come from the undervolt. It's often the case the undervolts may cause voltage droop during low power states. In this case the offset on core 23, second thread of core 7 was too low. The machine just rebooted at this point, on startup the MCE error is displayed briefly, but can be returned from dmesg. `lscpu -e` can help you confirm the phyiscal core from the virtual core.
+Errors from the first command below may come from the undervolt. Undervolts can cause voltage droop during low-power states. In this case the offset on core 23 (second thread of core 7) was too low. The machine rebooted at this point; on startup the MCE error is displayed briefly but can be retrieved from `dmesg`. `lscpu -e` can help confirm the physical core from the virtual core.
 
-USB or audio controller errors usually mean the SoC voltage is too low for the PBO and memory configuration, especially if you raised the DRAM voltage. Raise the SoC voltage by 50 to 100 mV, within the safe limit for your motherboard.
+USB or audio controller errors usually mean the SoC voltage is too low for the PBO and memory configuration, especially if you raised the DRAM voltage. Raise the SoC voltage by 50–100 mV, within the safe limit for your motherboard.
 
 Set VDDG_IOD about 50 mV below the SoC voltage and VDDG_CCD about 100 mV below it.
 
 A low SoC voltage can corrupt Infinity Fabric signalling between the CPU and external devices, or between CCDs. Watch the logs after each change. A SoC voltage that is already high can also cause errors, so lowering it can help.
 
-```bash
-## After running system for a while check for hardware errors
-$ sudo dmesg -T | grep -iE 'mce|machine check|hardware error|edac|ghes'
+### Machine Check Exceptions
 
+`dac_mce_amd` is a Linux kernel module that decodes and logs Machine Check Exceptions (MCEs) on AMD processors, serving as the AMD-native replacement for `mcelog`. Built from `CONFIG_EDAC_DECODE_MCE`, it translates raw MCE status registers into human-readable messages in the kernel log, covering cache errors, DRAM ECC errors, bus errors, and more.
+
+Reference: [mce_amd.c](https://github.com/torvalds/linux/blob/master/drivers/edac/mce_amd.c)
+
+### Checking for MCE errors
+
+The MCE logger gives hints on Ryzen processor instability, similar to WHEA logs in Windows. Searching for the specific error codes online should provide context.
+
+```bash
+$ sudo dmesg -T | grep -iE 'mce|machine check|hardware error|edac|ghes'
+```
+
+```log
+# The system will likely reboot when this is experienced. You can disable the C6 sleep state
+# using kernel parameters to prevent this if you want to maintain an aggressive undervolt.
 [Wed Dec 30 01:26:48 2026] EDAC MC: Ver: 3.0.0
 [Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: CPU 23: Machine Check: 0 Bank 5: bea0000000000108
-[Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: TSC 0 ADDR 57fbecf3f524 MISC d01a000000000000 SYND 4d000000 IPID 500b000000000 
+[Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: TSC 0 ADDR 57fbecf3f524 MISC d01a000000000000 SYND 4d000000 IPID 500b000000000
 [Wed Dec 30 01:26:48 2026] mce: [Hardware Error]: PROCESSOR 2:a20f10 TIME 1798558007 SOCKET 0 APIC f microcode a201030
 [Wed Dec 30 01:26:53 2026] MCE: In-kernel MCE decoding enabled.
 
-## Check general errors
-$ sudo dmesg -T --level=err,warn
+# Example of Infinity Fabric instability:
+# A corrected error in the IOD/fabric domain (MC27, "mem/io: IO"). The fabric caught it
+# and recovered, but it indicates the IOD is marginal at the current FCLK.
+[Tue Dec 29 07:37:24 2026] mce: [Hardware Error]: Machine check events logged
+[Tue Dec 29 07:37:24 2026] [Hardware Error]: Corrected error, no action required.
+[Tue Dec 29 07:37:24 2026] [Hardware Error]: CPU:0 (19:21:0) MC27_STATUS[Over|CE|MiscV|-|-|-|SyndV|-|-|-]: 0xd82000000002080b
+[Tue Dec 29 07:37:24 2026] [Hardware Error]: IPID: 0x0001002e00000500, Syndrome: 0x000000005a020005
+[Tue Dec 29 07:37:24 2026] [Hardware Error]: Power, Interrupts, etc. Ext. Error Code: 2
+[Tue Dec 29 07:37:24 2026] [Hardware Error]: cache level: L3/GEN, mem/io: IO, mem-tx: GEN, part-proc: SRC (no timeout)
+[Tue Dec 29 07:37:25 2026] mce: [Hardware Error]: Machine check events logged
 
+# Memory error example:
+[Hardware Error]: EDAC MC1: 0 CE memory read error on CPU_SrcID#0_MC#1_Chan#2_DIMM#0
+```
+
+### Checking for general errors
+
+Other errors such as peripheral device failures can indicate the SoC (I/O die) voltage is too low. This is common when you increase FCLK and RAM frequency while keeping the SoC voltage at its default. The I/O die connects to and controls the CCDs and to memory, PCIe devices, etc. If the fabric frequency goes higher, the Infinity Fabric consumes more power, leaving the Unified Memory Controller and I/O Hub Controllers on the SoC with less power, leading to instability.
+
+- **VDDG_IOD** — Infinity Fabric voltage on the I/O die; this link communicates with the CCDs.
+- **VDDG_CCD** — Infinity Fabric voltage on the CCD dies; this links back to the SoC. Should be less than VDDG_IOD.
+- **VDDP** — voltage of the memory (RAM) PHY circuits that carry data signals from the CCDs to the memory chips. Separate from the actual DRAM voltage.
+- **VDDM** — unconfirmed, but thought to supply L3 cache power.
+
+```bash
+$ sudo dmesg -T --level=err,warn
+```
+
+```log
 ## Example USB controller issues
-[Sat Dec 26 07:47:48 2026] usb 3-3: WARN: invalid context state for evaluate context command. 
+[Sat Dec 26 07:47:48 2026] usb 3-3: WARN: invalid context state for evaluate context command.
 [Sat Dec 26 07:47:48 2026] usb usb3-port3: unable to enumerate USB device
 [Sat Dec 26 07:47:52 2026] usb 3-3: device descriptor read/64, error -71
 [Sat Dec 26 07:47:53 2026] usb 3-3: Device not responding to setup address.
 [Sat Dec 26 07:47:53 2026] usb 3-3: device not accepting address 21, error -71
-## Exmaple Onboard Audio Controller
+
+## Example onboard audio controller error
 [Sat Dec 26 16:26:11 2026] snd_hda_intel 0000:0a:00.1: stream 0 dma error: 0x28
 [Sat Dec 26 16:26:15 2026] snd_hdac_bus_handle_stream_irq: 31 callbacks suppressed
 ```
+
+## Appendix: How Power Delivery Works
+
+A VRM (voltage regulator module) is a multiphase buck converter on the motherboard that steps 12 V from the PSU down to the ~0.6–1.5 V a CPU needs, controlled by a PWM controller chip.
+
+- **Core components:** MOSFETs switch power on/off hundreds of thousands of times per second; chokes smooth the pulses into steady DC; capacitors filter ripple before it reaches the CPU.
+- **PWM controller:** monitors output voltage via a feedback loop, comparing the CPU's reference voltage against actual output and adjusting duty cycle in microseconds.
+- **AMD communication:** AMD CPUs use the SVI/SVI2/SVI3 protocol, where three pins carry Serial VID clock, Serial VID data, and telemetry back from the VRM. The CPU sends VID bits at startup telling the VRM what voltage it needs, then dynamically adjusts voltage for each power state through this serial interface.
+- **AMD SMU:** the System Management Unit is a dedicated microcontroller embedded within AMD processors that autonomously manages power delivery, thermal control, clock frequencies, and voltage regulation across the chip.
+
+VRM phases fire in staggered sequence to spread heat, reduce ripple, and respond faster to sudden load changes.
+
+> [!important]
+> The sections above adjust the power limits in the AMD SMU, which dictate how much power the CPU will consume. This in turn controls the VRM power supplied to the CPU. The fundamental power-to-frequency relationship comes from CMOS switching physics:
+>
+> $P_{\text{dynamic}} = \alpha \cdot C \cdot V^2 \cdot f$
+>
+> In practice, voltage and frequency are coupled, so the power needed to maintain higher frequencies rises roughly cubically: $P \propto f^3$.
+>
+> This results in diminishing returns for additional input power, constrained by the ability to cool the CPU or the VRMs' ability to supply stable power.
+
