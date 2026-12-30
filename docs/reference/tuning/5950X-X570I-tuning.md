@@ -1,26 +1,28 @@
-# Tuning Voltage Curves on an AMD Zen 3 5950X
+# Tuning Voltage Curves on an AMD Zen 3 5950X<!-- omit from toc -->
 
-- [Tuning Voltage Curves on an AMD Zen 3 5950X](#tuning-voltage-curves-on-an-amd-zen-3-5950x)
-  - [Introduction](#introduction)
-  - [Tuning Instruments](#tuning-instruments)
-  - [Methodology](#methodology)
-  - [Investigation](#investigation)
-    - [1. Stock baseline](#1-stock-baseline)
-    - [2. Raising the PBO limits](#2-raising-the-pbo-limits)
-    - [3. Boost override: no effect on its own](#3-boost-override-no-effect-on-its-own)
-    - [4. Curve Optimizer](#4-curve-optimizer)
-    - [5. Finding the PPT sweet spot](#5-finding-the-ppt-sweet-spot)
-    - [6. TDC](#6-tdc)
-    - [7. EDC sweep](#7-edc-sweep)
-  - [Final Settings and Results](#final-settings-and-results)
-  - [Tuning Memory](#tuning-memory)
-  - [Lessons](#lessons)
-  - [Caveats](#caveats)
-  - [Troubleshooting](#troubleshooting)
-    - [Machine Check Exceptions](#machine-check-exceptions)
-    - [Checking for MCE errors](#checking-for-mce-errors)
-    - [Checking for general errors](#checking-for-general-errors)
-  - [Appendix: How Power Delivery Works](#appendix-how-power-delivery-works)
+<img align="right" height="240"  src="../../../crates/zenf-ui/resources/icons/scalable/categories/zenf-pbo-symbolic.svg" />
+
+### Topics<!-- omit from toc -->
+- [Introduction](#introduction)
+- [Tuning Instruments](#tuning-instruments)
+- [Methodology](#methodology)
+- [Investigation](#investigation)
+  - [1. Stock baseline](#1-stock-baseline)
+  - [2. Raising the PBO limits](#2-raising-the-pbo-limits)
+  - [3. Boost override: no effect on its own](#3-boost-override-no-effect-on-its-own)
+  - [4. Curve Optimizer](#4-curve-optimizer)
+  - [5. Finding the PPT sweet spot](#5-finding-the-ppt-sweet-spot)
+  - [6. TDC](#6-tdc)
+  - [7. EDC sweep](#7-edc-sweep)
+- [Final Settings and Results](#final-settings-and-results)
+- [Tuning Memory](#tuning-memory)
+- [Lessons](#lessons)
+- [Caveats](#caveats)
+- [Troubleshooting](#troubleshooting)
+  - [Machine Check Exceptions](#machine-check-exceptions)
+  - [Checking for MCE errors](#checking-for-mce-errors)
+  - [Checking for general errors](#checking-for-general-errors)
+- [Appendix: How Power Delivery Works](#appendix-how-power-delivery-works)
 
 ## Introduction
 
