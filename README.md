@@ -29,15 +29,14 @@ It targets GNOME Shell desktop Linux environments such as Ubuntu and Fedora desk
 > 
 > Once stable, GitHub releases will provide binaries, DEB and RPM packages for easy installation.
 
-<a href="#gallery" title="View Gallery"><img align="right" height="360"  src=./docs/gallery/temperatures.png /></a>
-
 ### Design Goals
-
+<a href="#gallery" title="View Gallery"><img align="right" height="360"  src=./docs/gallery/temperatures.png /></a>
 
 1. **UI/UX**: The application follows the [GNOME Human Interface Guidelines](https://developer.gnome.org/hig/index.html) utilising GTK4 and Libadwaita Rust bindings. It features a reactive design that scales gracefully with different screen sizes, UI scaling and resolutions.
 2. **Performance**: It features a low overhead design with separate reader threads for each hardware device, with a goal of `<0.01%` CPU usage per sensor or `<0.1%` CPU per monitoring chip where possible.
 3. **Security**: Least privilege design. No special permissions are required to read CPU and sensor data. For writing to hardware (for example controlling PBO or Curve Optimizer), scoped elvated privileges are employed via `pkexec` only where needed. The UI does not handle elevated privileges directly.
 <br/><br/>
+
 ## Current Features
 
 - **Temperatures**: monitoring via `k10temp` and other `hwmon` chips, fans, AIO pumps, and other thermal sensors
@@ -77,6 +76,9 @@ Precision Boost Overdrive pane: allows editing PBO limits and settings
 
 **Settings** pane: allows overriding the system theme
 ![Settings Monitoring](docs/gallery/theme.png)
+
+**Reactive** UI: automatically hides sidebar when window is resized
+![Reactive UI](docs/gallery/reactive.png)
 
 </details>
 
