@@ -41,8 +41,8 @@ impl PrecisionBoost {
 struct Form {
     limits: Vec<(Setting, adw::SpinRow)>,
     thermal: adw::SpinRow,
+    boost_limit: adw::SpinRow,
     scalar: gtk::Scale,
-    scalar_auto: adw::SwitchRow,
     now: Pbo,
     boot: Pbo,
 }
@@ -52,16 +52,21 @@ impl Form {
     fn changes(&self) -> Vec<(Setting, u32)> {
         let value = |row: &adw::SpinRow| row.value().round() as u32;
         let thermal = value(&self.thermal);
-        let scalar = if self.scalar_auto.is_active() {
-            0
-        } else {
-            self.scalar.value().round() as u32
-        };
+        let scalar = self.scalar.value().round() as u32;
+        let boost_limit = value(&self.boost_limit);
         self.limits
             .iter()
             .map(|(setting, spin)| (*setting, value(spin)))
-            .chain([(Setting::Thermal, thermal), (Setting::Scalar, scalar)])
-            .filter(|&(setting, value)| setting.of(&self.now) != value)
+            .chain([
+                (Setting::Thermal, thermal),
+                (Setting::Scalar, scalar),
+                (Setting::Boost, boost_limit),
+            ])
+            // The BIOS Auto is 1x, which the control shows for an unset scalar
+            .filter(|&(setting, value)| {
+                let floor = u32::from(setting == Setting::Scalar);
+                setting.of(&self.now).max(floor) != value
+            })
             .collect()
     }
 }
@@ -257,37 +262,43 @@ impl View {
     fn show(self: &Rc<Self>, reading: &Reading) {
         let (now, boot) = (reading.now, reading.boot);
 
+        let description_group = adw::PreferencesGroup::builder()
+            .description("Allows the Processor to run beyond the default defined values, up to the limit of the board, and allows it to boost at higher voltages for longer durations than default")
+            .build();
+
         let limits_group = adw::PreferencesGroup::builder()
-            .title("Limits")
+            .title("Power Limits")
             .description("Applied until the next reboot")
             .build();
         let limits: Vec<(Setting, adw::SpinRow)> = [
             (
                 Setting::Ppt,
-                "PPT <span alpha='55%'>W</span>",
+                "PPT limit <span alpha='22%'>(W)</span>",
                 "Package power tracking",
-                "Package Power Tracking: the most power the CPU package may draw, in watts. It \
-                 includes the cores and the SOC.",
+                "<b>Package Power Tracking:</b> adjusts total CPU socket power delivery that the CPU package may draw, \
+                 in watts. It includes the cores and the SOC. Adjustable up to the limit supported by your motherboard.",
             ),
             (
                 Setting::Tdc,
-                "TDC <span alpha='55%'>A</span>",
+                "TDC limit <span alpha='22%'>(A)</span>",
                 "Thermal design current",
-                "Thermal Design Current: the most current the voltage regulators may deliver \
-                 continuously, in amps.",
+                "<b>Thermal Design Current:</b> adjusts the peak current the CPU core voltage regulators may deliver in amps \
+                 during thermally constrained, sustained workloads continuously. Adjustable up to the limit supported by your \
+                 motherboard.",
             ),
             (
                 Setting::Edc,
-                "EDC <span alpha='55%'>A</span>",
+                "EDC limit <span alpha='22%'>(A)</span>",
                 "Electrical design current",
-                "Electrical Design Current: the most current the voltage regulators may deliver in \
-                 short bursts, in amps.",
+                "<b>Electrical Design Current:</b> adjusts the peak current the CPU core voltage regulators may deliver in \
+                 amps during electrically limited, short burst workloads. Adjustable up to the limit supported by your \
+                 motherboard.",
             ),
         ]
         .into_iter()
         .map(|(setting, title, name, description)| {
             let row = spin_row(setting, setting.of(&now), title, name);
-            row.set_tooltip_text(Some(description));
+            row.set_tooltip_markup(Some(description));
             before_value(&row, &boot_label(&setting.of(&boot).to_string()));
             limits_group.add(&row);
             (setting, row)
@@ -295,21 +306,29 @@ impl View {
         .collect();
 
         let boost = adw::ActionRow::builder()
-            .title("CPU boost clock")
-            .subtitle("The highest clock the firmware allows")
-            .tooltip_text(
-                "Read only on Zen 3. To raise it, set the boost clock override (+0 to +200 MHz) \
-                 in the BIOS.",
+            .title("Maximum CPU boost clock <span alpha='22%'>(fmax)</span>")
+            .subtitle("Fused maximum frequency ceiling")
+            .tooltip_markup(
+                "<b>Maximum Boost Clock:</b> The read only hardware maximium boost clock limit that is configured in the BIOS using CPU Boost Clock Override",
             )
             .build();
         boost.add_suffix(&gtk::Label::new(Some(&format!("{} MHz", now.boost_mhz))));
 
-        let scalar_auto = adw::SwitchRow::builder()
-            .title("Automatic PBO scalar")
-            .tooltip_text("Leave the scalar to the firmware. Turn off to choose a value.")
-            .active(now.scalar == 0)
-            .build();
-        before_value(&scalar_auto, &gtk::Label::new(Some("Auto")));
+        // The limit can lower the fused maximum, not raise it
+        let (low, _) = Setting::Boost.range();
+        let boost_limit = adw::SpinRow::with_range(
+            f64::from(low.min(now.boost_limit)),
+            f64::from(now.boost_mhz.max(now.boost_limit)),
+            25.0,
+        );
+        boost_limit.set_title("CPU boost clock limit <span alpha='22%'>(MHz)</span>");
+        boost_limit.set_subtitle("Caps the maximum boost clock");
+        boost_limit.set_value(f64::from(now.boost_limit));
+        boost_limit.set_tooltip_markup(Some(
+            "<b>Boost Clock Limit:</b> Lowers the highest frequency the cores may boost to, up to \
+             the maximum boost clock above. Raising it above that has no effect.",
+        ));
+
         let scalar = gtk::Scale::with_range(gtk::Orientation::Horizontal, 1.0, 10.0, 1.0);
         scalar.set_value(f64::from(now.scalar.max(1)));
         scalar.set_round_digits(0);
@@ -317,39 +336,37 @@ impl View {
         scalar.set_value_pos(gtk::PositionType::Left);
         scalar.set_format_value_func(|_, value| format!("×{value:.0}"));
         scalar.set_width_request(220);
+        scalar.add_css_class("pbo-scalar");
         // Activatable only so that it highlights on hover, like the spin rows
         let scalar_row = adw::ActionRow::builder()
-            .title("PBO scalar")
+            .title("Precision boost override scalar")
+            .subtitle("Scales duration of max boost voltage")
             .activatable(true)
-            .tooltip_text(
-                "How readily the CPU holds its highest boost voltage. A higher scalar sustains \
-                 boost for longer, with more heat and wear.",
+            .tooltip_markup(
+                "<b>Precision Boost Override Scalar:</b> Overrides the AMD default silicon health management to potentially \
+                 achieve higher sustained frequencies under CPU load. A higher scalar sustains boost for longer, producing \
+                 more heat and wear.",
             )
             .build();
         scalar_row.add_suffix(&boot_label(&format!("×{}", boot.scalar)));
         scalar_row.add_suffix(&scalar);
-        scalar_auto
-            .bind_property("active", &scalar_row, "sensitive")
-            .invert_boolean()
-            .sync_create()
-            .build();
 
         let thermal = spin_row(
             Setting::Thermal,
             now.thermal,
-            "Platform thermal limit <span alpha='55%'>°C</span>",
+            "Platform thermal throttle limit <span alpha='22%'>(°C)</span>",
             "Temperature where the CPU throttles",
         );
-        thermal.set_tooltip_text(Some(
-            "The temperature at which the CPU slows down to protect itself. Lower it to run \
-             cooler, at some cost in speed.",
-        ));
+        thermal.set_tooltip_markup(Some(
+            "<b>Platform Thermal Throttle Limit:</b> Decrease the maximum allowed processor temperature \
+             from the default maximum allowed."));
         before_value(&thermal, &boot_label(&boot.thermal.to_string()));
         let boost_group = adw::PreferencesGroup::builder()
             .title("Other Settings")
+            .description("Applied until the next reboot")
             .build();
         boost_group.add(&boost);
-        boost_group.add(&scalar_auto);
+        boost_group.add(&boost_limit);
         boost_group.add(&scalar_row);
         boost_group.add(&thermal);
 
@@ -360,22 +377,25 @@ impl View {
                 view.update_buttons();
             }
         });
-        for spin in limits.iter().map(|(_, spin)| spin).chain([&thermal]) {
+        for spin in limits
+            .iter()
+            .map(|(_, spin)| spin)
+            .chain([&thermal, &boost_limit])
+        {
             let update = Rc::clone(&update);
             spin.connect_value_notify(move |_| update());
         }
-        let switched = Rc::clone(&update);
-        scalar_auto.connect_active_notify(move |_| switched());
         scalar.connect_value_changed(move |_| update());
 
         let page = adw::PreferencesPage::new();
+        page.add(&description_group);
         page.add(&limits_group);
         page.add(&boost_group);
         self.form.replace(Some(Rc::new(Form {
             limits,
             thermal,
+            boost_limit,
             scalar,
-            scalar_auto,
             now,
             boot,
         })));

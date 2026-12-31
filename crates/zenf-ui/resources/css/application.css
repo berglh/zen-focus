@@ -209,6 +209,12 @@ toggle-group.offset-sign > toggle > * {
   opacity: var(--disabled-opacity);
 }
 
+/* The value of the scalar slider in the colour of the text in the spin rows */
+scale.pbo-scalar value {
+  color: var(--window-fg-color);
+  opacity: 1;
+}
+
 /* ========== About ========== */
 
 /* ### Logo ###
