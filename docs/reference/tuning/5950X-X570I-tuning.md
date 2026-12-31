@@ -18,6 +18,10 @@
 - [Tuning Memory](#tuning-memory)
 - [Lessons](#lessons)
 - [Caveats](#caveats)
+- [Voltage Frequency Curves](#voltage-frequency-curves)
+  - [Methodology](#methodology-1)
+  - [Voltage-Frequency Measurements](#voltage-frequency-measurements)
+  - [Smoothed Voltage-Frequency Curves](#smoothed-voltage-frequency-curves)
 - [Troubleshooting](#troubleshooting)
   - [Machine Check Exceptions](#machine-check-exceptions)
   - [Checking for MCE errors](#checking-for-mce-errors)
@@ -210,6 +214,36 @@ The compute benchmark barely touches memory, so this shows the cost side only. M
 - Memory ran at JEDEC defaults during CPU tuning. Faster memory changes SoC power and can move the PPT trade-off slightly. This was deliberately avoided to ensure maximum power budget for tuning PBO limits and Curve Optimizer. The final memory configuration was benchmarked afterwards to show its impact (see above). That was a single run, so its single-core differences are within noise.
 - Curve Optimizer stability is proven under stress here, but light-load and idle stability needs longer testing, since that's where undervolting usually fails. Typically, the best-ranked cores are more susceptible to stability issues.
 - The PM table offsets are specific to table version `0x380805` (Vermeer). The table's EDC field reports the limit rather than a measured current, so EDC effects were judged by clocks and work done.
+
+## Voltage Frequency Curves
+
+The voltage frequency curve was plotted from stock to the final tuned configuration. This allows for a visual comparison of how the tuning affected the voltage and frequency behavior of each core across the different CCDs.
+
+### Methodology
+
+The HSPM SMU mailbox was used to limit the boost frequency for each CCD, ensuring that the voltage-frequency measurements reflect the tuned configuration accurately. A series of single-core no-op tests were conducted to capture the voltage and frequency behavior of each core on each CCD under the stock and tuned settings. 
+
+The resulting data is bucketed into frequency bins, and the votlage of the cores within each bin and CCD is averaged together to create a clear representation of the voltage-frequency relationship for each CCD.
+
+A normalized representation of the curves is shown at a fixed temperature of 50 °C for a more equal comparisson of the silicon quality across cores, allowing for a clearer comparison of the tuning effects across different CCDs.
+
+### Voltage-Frequency Measurements
+
+<a href="curve/results/compare_single_noop_ccd0.svg" target="_blank" rel="noopener"><img src="curve/results/compare_single_noop_ccd0.svg" alt="Stock and tuned voltage-frequency curves for CCD0" width="100%" /></a>
+
+On CCD0, the actual cores that can hit the higher frequencies are less (1 to 2 cores only) at stock settings, and the ones that do are efficient out of the factory. This results in the dogleg shape in the voltage-frequency curve. With the tuning, it is bringing up the performance of the other cores so more of them can hit higher boost frequencies giving us a smoother curve at a lower voltage and temperature.
+
+<a href="curve/results/compare_single_noop_ccd1.svg" target="_blank" rel="noopener"><img src="curve/results/compare_single_noop_ccd1.svg" alt="Stock and tuned voltage-frequency curves for CCD1" width="100%" /></a>
+
+The quality of the silicon on CCD1 is generally lower, with fewer cores able to reach the higher frequencies at stock settings. The tuning helps elevate the performance of the weaker cores, resulting in a more uniform voltage-frequency curve across the CCD and improved overall performance.
+
+### Smoothed Voltage-Frequency Curves
+
+<a href="curve/results/compare_single_noop_smooth_ccd0.svg" target="_blank" rel="noopener"><img src="curve/results/compare_single_noop_smooth_ccd0.svg" alt="Smoothed stock and tuned voltage-frequency curves for CCD0" width="100%" /></a>
+
+<a href="curve/results/compare_single_noop_smooth_ccd1.svg" target="_blank" rel="noopener"><img src="curve/results/compare_single_noop_smooth_ccd1.svg" alt="Smoothed stock and tuned voltage-frequency curves for CCD1" width="100%" /></a>
+
+Overall, the cores on CCD0 improved between 5-15%, and CCD1 saw improvements of around 20%, indicating a more balanced performance across both CCDs after tuning. Another benefit is at idle the tuned configuration allows for lower voltages and temperatures, improving efficiency and thermal management.
 
 ## Troubleshooting
 
