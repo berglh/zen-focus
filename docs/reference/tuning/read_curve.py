@@ -22,16 +22,17 @@ VERMEER_TABLE = 0x00380805
 VERMEER_CODENAME = 12
 GET_MARGIN = 0x48
 GET_PBO_SCALAR = 0x6C
-GET_BOOST_LIMIT = 0x6E
+GET_BOOST_FUSED_MAX_LIMIT = 0x6E # The fused in silicon limit
 SET_PBO_SCALAR = 0x58
-SET_BOOST_LIMIT = 0x5C
-CORES = 16
+# HSMP mailbox ref: https://github.com/wannaknowhys/zenstates-c/blob/main/zenstates-hsmp.c
+HSMP_SET_BOOST_LIMIT_SOCKET = 0x09
+HSMP_GET_BOOST_LIMIT_SOCKET = 0x0A
 
+CORES = 16
 
 def read(name):
     with open(SMU + name, "rb") as f:
         return f.read()
-
 
 def write(name, data):
     with open(SMU + name, "wb", buffering=0) as f:
@@ -84,22 +85,39 @@ def main():
             sys.exit(f"Set PBO Scalar: status 0x{status:02X}")
         print(f"PBO scalar set to {scalar}x")
 
-    if "--boost" in sys.argv[1:]:
+    if "--fused-max" in sys.argv[1:]:
         write("smu_args", bytes(24))
-        write("rsmu_cmd", struct.pack("<I", GET_BOOST_LIMIT))
+        write("rsmu_cmd", struct.pack("<I", GET_BOOST_FUSED_MAX_LIMIT))
         status = struct.unpack("<I", read("rsmu_cmd")[:4])[0]
         if status != 1:
-            sys.exit(f"Boost Limit scalar: the SMU answered status 0x{status:02X}")
+            sys.exit(f"Factory-fused boost maximum: the SMU answered status 0x{status:02X}")
         raw = read("smu_args")[:4]
         print(f"Boost Limit: {struct.unpack('<I', raw)[0]} MHz (raw {raw.hex()})")
 
+    if "--boost" in sys.argv[1:]:
+        write("smu_args", struct.pack("<6I", 0, 0, 0, 0, 0, 0))  # arg0 = APIC ID (0 for socket)
+        write("hsmp_smu_cmd", struct.pack("<I", HSMP_GET_BOOST_LIMIT_SOCKET))
+        status = struct.unpack("<I", read("hsmp_smu_cmd")[:4])[0]
+        if status != 1:
+            sys.exit(f"Get Boost Limit: status 0x{status:02X}")
+        raw = read("smu_args")[:4]
+        print(f"Boost Limit: {struct.unpack('<I', raw)[0]} MHz")
+
     if "--set-boost" in sys.argv[1:]:
         mhz = int(sys.argv[sys.argv.index("--set-boost") + 1])
+        # range check against fused max
         write("smu_args", struct.pack("<6I", mhz, 0, 0, 0, 0, 0))
-        write("rsmu_cmd", struct.pack("<I", SET_BOOST_LIMIT))
-        status = struct.unpack("<I", read("rsmu_cmd")[:4])[0]
+        write("hsmp_smu_cmd", struct.pack("<I", HSMP_SET_BOOST_LIMIT_SOCKET))
+        status = struct.unpack("<I", read("hsmp_smu_cmd")[:4])[0]
         if status != 1:
             sys.exit(f"Set Boost Limit: status 0x{status:02X}")
+        # read back
+        write("smu_args", struct.pack("<6I", 0, 0, 0, 0, 0, 0))
+        write("hsmp_smu_cmd", struct.pack("<I", HSMP_GET_BOOST_LIMIT_SOCKET))
+        status = struct.unpack("<I", read("hsmp_smu_cmd")[:4])[0]
+        actual = struct.unpack("<I", read("smu_args")[:4])[0]
+        if actual != mhz:
+            sys.exit(f"read-back mismatch: set {mhz}, got {actual}")
         print(f"Boost limit set to {mhz} MHz")
 
 if __name__ == "__main__":
