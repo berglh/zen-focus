@@ -6,8 +6,6 @@
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::thread;
-use std::time::Duration;
 
 use crate::hwmon::Kind;
 
@@ -86,6 +84,8 @@ impl Metric {
 pub enum CoreMetric {
     /// The effective clock: averaged over sleep, so idle cores read near 0
     Clock,
+    /// The clock requested by the firmware, which can differ from the effective clock
+    RequestedClock,
     Power,
     Voltage,
     /// The share of time the core is awake (C-state C0)
@@ -128,7 +128,7 @@ impl CoreResidency {
 impl CoreMetric {
     pub fn kind(self) -> Kind {
         match self {
-            CoreMetric::Clock => Kind::Frequency,
+            CoreMetric::Clock | CoreMetric::RequestedClock => Kind::Frequency,
             CoreMetric::Power => Kind::Power,
             CoreMetric::Voltage => Kind::Voltage,
             CoreMetric::Active | CoreMetric::Idle | CoreMetric::Sleep => Kind::Percent,
@@ -139,7 +139,7 @@ impl CoreMetric {
     /// (the table holds clocks in GHz)
     fn scale(self) -> f64 {
         match self {
-            CoreMetric::Clock => 1000.0,
+            CoreMetric::Clock | CoreMetric::RequestedClock => 1000.0,
             CoreMetric::Power
             | CoreMetric::Voltage
             | CoreMetric::Active
@@ -151,7 +151,7 @@ impl CoreMetric {
     /// Values above this, in the unit of [`CoreMetric::kind`], are not trusted
     fn plausible_max(self) -> f64 {
         match self {
-            CoreMetric::Clock => 10_000.0,
+            CoreMetric::Clock | CoreMetric::RequestedClock => 10_000.0,
             CoreMetric::Power => 500.0,
             CoreMetric::Voltage => 3.0,
             // Rounding can take a share just over 100
@@ -208,6 +208,7 @@ const VERMEER: Layout = Layout {
     ],
     core_fields: &[
         (CoreMetric::Clock, 0x430),
+        (CoreMetric::RequestedClock, 0x3F0),
         (CoreMetric::Power, 0x2B0),
         (CoreMetric::Voltage, 0x2F0),
         (CoreMetric::Active, 0x470),
@@ -275,13 +276,8 @@ fn parse_size(bytes: &[u8]) -> Option<u64> {
     }
 }
 
-/// Reads of the table in one sample. Each value covers about 1 ms, so one read per interval
-/// shows noise at idle; the reads of a sample are averaged. Every read makes the driver
-/// refresh the table over the SMU, so this is kept small. The effect on the SMU has not
-/// been measured.
-const SAMPLE_READS: usize = 4;
-/// The time between the reads of a sample. Values change every 0.6 to 2 ms.
-const SAMPLE_SPACING: Duration = Duration::from_millis(2);
+/// One table read per sample; each value covers about 1 ms.
+const SAMPLE_READS: usize = 1;
 /// Values above this are not trusted (the PPT limit reads 4096 when the BIOS sets none)
 const PLAUSIBLE_MAX: f64 = 5000.0;
 
@@ -326,17 +322,16 @@ impl Reader {
     /// could not be read or the value is not plausible
     pub fn sample(&mut self) -> Vec<Option<f64>> {
         let mut sums = vec![(0.0, 0u32); self.layout.value_count()];
-        for read in 0..SAMPLE_READS {
-            if read > 0 {
-                thread::sleep(SAMPLE_SPACING);
-            }
+        for _ in 0..SAMPLE_READS {
             let Ok(len) = self.file.read_at(&mut self.buf, 0) else {
                 continue;
             };
             let table = &self.buf[..len];
             let mut values = parse_table(table, self.layout.fields);
             self.apply_edc_estimate(table, &mut values);
-            values.extend(parse_core_arrays(table, self.layout));
+            let mut core_values = parse_core_arrays(table, self.layout);
+            zero_clock_when_inactive(&mut core_values, self.layout);
+            values.extend(core_values);
             for (sum, value) in sums.iter_mut().zip(values) {
                 if let Some(value) = value {
                     sum.0 += value;
@@ -385,6 +380,32 @@ fn parse_core_arrays(table: &[u8], layout: &Layout) -> Vec<Option<f64>> {
         }
     }
     values
+}
+
+/// Keep the effective clock at 0 only when the same table sample reports no C0 residency.
+fn zero_clock_when_inactive(values: &mut [Option<f64>], layout: &Layout) {
+    let array_index = |metric| {
+        layout
+            .core_fields
+            .iter()
+            .position(|(field, _)| *field == metric)
+    };
+    let (Some(clock_array), Some(active_array)) = (
+        array_index(CoreMetric::Clock),
+        array_index(CoreMetric::Active),
+    ) else {
+        return;
+    };
+
+    for core in 0..layout.core_slots {
+        let clock = clock_array * layout.core_slots + core;
+        let active = active_array * layout.core_slots + core;
+        if values.get(active).copied().flatten() == Some(0.0)
+            && let Some(clock) = values.get_mut(clock)
+        {
+            *clock = Some(0.0);
+        }
+    }
 }
 
 /// The values of `fields` in a table. A value is `None` when it lies outside the table, is
@@ -560,18 +581,62 @@ mod tests {
             table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         };
         set(0x430 + 4 * 7, 4.8); // GHz in the table, MHz out
+        set(0x3F0 + 4 * 7, 5.0); // requested GHz
         set(0x2B0 + 4 * 7, 11.7);
         set(0x2F0 + 4 * 7, 1.35);
         set(0x2F0 + 4 * 8, 9.0); // implausible voltage
         let values = parse_core_arrays(&table, &VERMEER);
         let index = |metric, core| VERMEER.core_index(metric, core).unwrap() - VERMEER.fields.len();
-        assert_eq!(values.len(), 96);
+        assert_eq!(values.len(), 112);
         assert!((values[index(CoreMetric::Clock, 7)].unwrap() - 4800.0).abs() < 0.01);
+        assert!((values[index(CoreMetric::RequestedClock, 7)].unwrap() - 5000.0).abs() < 0.01);
         assert!((values[index(CoreMetric::Power, 7)].unwrap() - 11.7).abs() < 1e-4);
         assert!((values[index(CoreMetric::Voltage, 7)].unwrap() - 1.35).abs() < 1e-4);
         assert_eq!(values[index(CoreMetric::Voltage, 8)], None);
         assert_eq!(VERMEER.core_index(CoreMetric::Clock, 16), None);
-        assert_eq!(VERMEER.value_count(), VERMEER.fields.len() + 96);
+        assert_eq!(VERMEER.value_count(), VERMEER.fields.len() + 112);
+    }
+
+    #[test]
+    fn effective_clock_is_zeroed_only_for_a_zero_c0_sample() {
+        let mut table = vermeer_table();
+        let set = |table: &mut [u8], offset: usize, value: f32| {
+            table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        set(&mut table, 0x430, 4.8);
+        set(&mut table, 0x470, 0.0);
+        set(&mut table, 0x430 + 4, 4.8);
+        set(&mut table, 0x470 + 4, 0.01);
+
+        let mut values = parse_core_arrays(&table, &VERMEER);
+        zero_clock_when_inactive(&mut values, &VERMEER);
+        let index = |metric, core| VERMEER.core_index(metric, core).unwrap() - VERMEER.fields.len();
+
+        assert_eq!(values[index(CoreMetric::Clock, 0)], Some(0.0));
+        assert!((values[index(CoreMetric::Clock, 1)].unwrap() - 4800.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn sample_reports_effective_and_requested_clocks_from_one_table_snapshot() {
+        let mut table = vermeer_table();
+        let set = |table: &mut [u8], offset: usize, value: f32| {
+            table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        set(&mut table, 0x430, 4.8);
+        set(&mut table, 0x470, 0.0);
+        set(&mut table, 0x3F0, 5.0);
+        set(&mut table, 0x430 + 4, 4.6);
+        set(&mut table, 0x470 + 4, 0.01);
+        set(&mut table, 0x3F0 + 4, 4.9);
+
+        let dir = fake_driver("smu-clock-sample", 0x0038_0805, 2288, table);
+        let sample = Reader::open(dir.path(), &VERMEER, 16).unwrap().sample();
+        let value = |metric, core| sample[VERMEER.core_index(metric, core).unwrap()];
+
+        assert_eq!(value(CoreMetric::Clock, 0), Some(0.0));
+        assert_eq!(value(CoreMetric::RequestedClock, 0), Some(5000.0));
+        assert!((value(CoreMetric::Clock, 1).unwrap() - 4600.0).abs() < 0.01);
+        assert!((value(CoreMetric::RequestedClock, 1).unwrap() - 4900.0).abs() < 0.01);
     }
 
     #[test]

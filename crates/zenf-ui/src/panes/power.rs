@@ -57,7 +57,10 @@ impl Power {
         if let Some(source) = monitor.clock_source() {
             let subtitle = match (source, monitor.smu_status()) {
                 (ClockSource::Smu, Status::Supported(layout)) => {
-                    format!("Effective clock, SMU PM table ({})", layout.name)
+                    format!(
+                        "Effective and requested clocks, SMU PM table ({})",
+                        layout.name
+                    )
                 }
                 _ => "Kernel average clock (cpuinfo_avg_freq)".to_owned(),
             };
@@ -136,7 +139,8 @@ impl Power {
 const CORE_POWER_DESCRIPTION: &str = "<b>Current</b>: The power and voltage of each physical core, from the ryzen_smu PM table.\n\n\
      <b>Mean and Max</b>: Of the power, then of the voltage.";
 
-const CLOCK_DESCRIPTION_SMU: &str = "<b>Values</b>: The clock of each physical core. This is the effective clock from the ryzen_smu PM table, averaged over sleep, so idle cores read near 0 MHz.\n\n\
+const CLOCK_DESCRIPTION_SMU: &str = "<b>Current</b>: The effective clock from the ryzen_smu PM table, in MHz. It is averaged over sleep; it is shown as 0 only when the same sample reports 0% active (C0).\n\n\
+     <b>Requested</b>: The frequency requested by the firmware from the PM table. It can differ from the effective clock, for example under clock stretching. Min, Mean and Max are for Current.\n\n\
      <b>State</b>: Where the core spent most of its time in the last sample. A filled circle is active (C0), a ring is idle (CC1) and a moon is sleep (CC6). Mouse over an icon for the shares.\n\n\
      <b>Rank</b>: The firmware's preferred-core ranking (acpi_cppc highest_perf, higher boosts higher). A filled star marks the best-ranked cores and an outlined star the next best. The ranking predicts the best cores, but not the order of the rest.";
 
@@ -230,10 +234,13 @@ enum Source {
 struct CoreTable {
     source: Source,
     table: SensorTable,
+    show_requested: bool,
 }
 
 impl CoreTable {
     fn new(monitor: &Monitor, source: Source, ranked: &[(Tier, Option<u32>)]) -> Self {
+        let show_requested =
+            matches!(source, Source::Clock) && monitor.clock_source() == Some(ClockSource::Smu);
         let labels: Vec<String> = monitor
             .cores()
             .iter()
@@ -252,11 +259,19 @@ impl CoreTable {
                     .collect();
                 // The states come from the PM table, like the clocks when it can be used
                 let show_state = monitor.clock_source() == Some(ClockSource::Smu);
-                SensorTable::with_ranks(&sensors, ranked, show_state)
+                if show_requested {
+                    SensorTable::with_ranks_and_requested(&sensors, ranked, show_state)
+                } else {
+                    SensorTable::with_ranks(&sensors, ranked, show_state)
+                }
             }
             Source::CorePower => SensorTable::core_power(&labels),
         };
-        Self { source, table }
+        Self {
+            source,
+            table,
+            show_requested,
+        }
     }
 
     /// The table in a collapsible block, like the tables on the Temperatures pane
@@ -284,6 +299,10 @@ impl CoreTable {
         match self.source {
             Source::Clock => {
                 self.table.update(&monitor.clock_stats(), None);
+                if self.show_requested {
+                    self.table
+                        .update_requested(&monitor.smu_core_stats(CoreMetric::RequestedClock));
+                }
                 self.table.update_states(&monitor.core_residency());
             }
             Source::CorePower => self.table.update_core_power(

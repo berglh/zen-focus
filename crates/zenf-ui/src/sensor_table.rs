@@ -42,6 +42,8 @@ mod imp {
         #[property(get, set)]
         current: RefCell<String>,
         #[property(get, set)]
+        requested: RefCell<String>,
+        #[property(get, set)]
         minimum: RefCell<String>,
         #[property(get, set)]
         mean: RefCell<String>,
@@ -171,7 +173,7 @@ pub struct SensorTable {
 impl SensorTable {
     /// `fallback_limit` is the thermal limit for sensors whose chip reports none
     pub fn new(sensors: &[SensorInfo], fallback_limit: Option<f64>) -> Self {
-        Self::build(sensors, fallback_limit, true, None, false)
+        Self::build(sensors, fallback_limit, true, None, false, false)
     }
 
     /// A table of cores without the Min column, with a Rank column: the firmware ranking
@@ -182,7 +184,16 @@ impl SensorTable {
         ranks: &[(Tier, Option<u32>)],
         show_state: bool,
     ) -> Self {
-        Self::build(sensors, None, false, Some(ranks), show_state)
+        Self::build(sensors, None, false, Some(ranks), show_state, false)
+    }
+
+    /// A ranked core table with an additional live requested-frequency column.
+    pub fn with_ranks_and_requested(
+        sensors: &[SensorInfo],
+        ranks: &[(Tier, Option<u32>)],
+        show_state: bool,
+    ) -> Self {
+        Self::build(sensors, None, false, Some(ranks), show_state, true)
     }
 
     fn build(
@@ -191,6 +202,7 @@ impl SensorTable {
         show_min: bool,
         ranks: Option<&[(Tier, Option<u32>)]>,
         show_state: bool,
+        show_requested: bool,
     ) -> Self {
         let rows: Vec<SensorRow> = sensors
             .iter()
@@ -226,6 +238,10 @@ impl SensorTable {
             .into_iter()
             .zip(VALUE_COLUMNS)
         {
+            if show_requested && text == "minimum" {
+                view.append_column(&text_column("Requested", "requested", None, true));
+                headers.push(gtk::Align::End);
+            }
             if show_min || text != "minimum" {
                 view.append_column(&text_column(title, text, Some(classes), true));
                 headers.push(gtk::Align::End);
@@ -284,6 +300,19 @@ impl SensorTable {
     pub fn update_states(&self, states: &[Option<CoreResidency>]) {
         for (row, state) in self.rows.iter().zip(states) {
             row.set_state(*state);
+        }
+    }
+
+    /// Show the latest requested frequency for each core.
+    pub fn update_requested(&self, stats: &[Option<Stats>]) {
+        for (row, stats) in self.rows.iter().zip(stats) {
+            row.set_text(
+                "requested",
+                &stats.map_or_else(
+                    || "—".to_owned(),
+                    |stats| format!("{:.0} MHz", stats.current),
+                ),
+            );
         }
     }
 

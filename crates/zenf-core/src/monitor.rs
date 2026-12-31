@@ -949,6 +949,8 @@ mod tests {
         driver.write("pm_table_size", 2288u64.to_le_bytes());
         let mut table = vec![0u8; 2288];
         table[0x430 + 4..0x430 + 8].copy_from_slice(&4.8f32.to_le_bytes());
+        // Core 1 is awake, so its clock is not zeroed
+        table[0x470 + 4..0x470 + 8].copy_from_slice(&50.0f32.to_le_bytes());
         driver.write("pm_table", table);
         let cpus = fake_cpus("clock-smu-cpus", &[1_000_000, 2_000_000]);
         let monitor = Monitor::start_with_smu(
